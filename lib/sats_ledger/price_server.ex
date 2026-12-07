@@ -100,7 +100,9 @@ defmodule SatsLedger.PriceServer do
 
   defp req_options do
     # `retry: false` keeps a failing poll to one attempt; the next poll is the retry.
-    Keyword.merge([retry: false], config(:req_options, []))
+    # `receive_timeout` stays under GenServer.call's 5s default, so a hung
+    # Coinbase response cannot make `get/0` callers time out while a poll runs.
+    Keyword.merge([retry: false, receive_timeout: 3_000], config(:req_options, []))
   end
 
   defp config(key, default) do
