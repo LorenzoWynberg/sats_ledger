@@ -32,6 +32,7 @@ defmodule SatsLedger.Ledger.Account do
     |> cast(attrs, [:name])
     |> validate_required([:name])
     |> validate_length(:name, max: 255)
+    # `kind` is never cast, so these two guard a `kind` set in code on the struct.
     |> validate_inclusion(:kind, @kinds)
     |> check_constraint(:kind, name: :kind_must_be_known)
   end

@@ -71,14 +71,6 @@ defmodule SatsLedger.Ledger do
     Repo.all(query)
   end
 
-  defp balance_query(account_id) do
-    # SUM over a bigint column comes back from Postgres as numeric (a Decimal
-    # in Elixir); type/2 casts it back to an integer in the query itself.
-    from e in Entry,
-      where: e.account_id == ^account_id,
-      select: type(coalesce(sum(e.amount), 0), :integer)
-  end
-
   @doc """
   Moves `amount` sats from `from_id` to `to_id`, at most once per
   `idempotency_key`.
@@ -260,5 +252,13 @@ defmodule SatsLedger.Ledger do
     Enum.any?(changeset.errors, fn {field, {_msg, opts}} ->
       field == :idempotency_key and opts[:constraint] == :unique
     end)
+  end
+
+  defp balance_query(account_id) do
+    # SUM over a bigint column comes back from Postgres as numeric (a Decimal
+    # in Elixir); type/2 casts it back to an integer in the query itself.
+    from e in Entry,
+      where: e.account_id == ^account_id,
+      select: type(coalesce(sum(e.amount), 0), :integer)
   end
 end
