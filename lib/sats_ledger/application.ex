@@ -10,6 +10,7 @@ defmodule SatsLedger.Application do
     children = [
       SatsLedgerWeb.Telemetry,
       SatsLedger.Repo,
+      SatsLedger.PriceServer,
       {DNSCluster, query: Application.get_env(:sats_ledger, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: SatsLedger.PubSub},
       # Start a worker by calling: SatsLedger.Worker.start_link(arg)
