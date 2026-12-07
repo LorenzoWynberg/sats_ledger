@@ -60,10 +60,12 @@ defmodule SatsLedger.PriceServerTest do
     ref = Process.monitor(old_pid)
 
     PriceServer.crash(:price_crash)
-    assert_receive {:DOWN, ^ref, :process, ^old_pid, _reason}
+    assert_receive {:DOWN, ^ref, :process, ^old_pid, _reason}, 1_000
 
-    new_pid = wait_for_restart(:price_crash, old_pid)
-    assert new_pid != old_pid
+    # wait_for_restart/2 only returns a pid different from the old one; the
+    # restarted server also re-polls on boot, so it serves a price again.
+    _new_pid = wait_for_restart(:price_crash, old_pid)
+    assert {:ok, %{price: %Decimal{}}} = PriceServer.get(:price_crash)
   end
 
   # The supervisor restarts the child right after the :DOWN; poll the name
