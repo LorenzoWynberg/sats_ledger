@@ -66,6 +66,28 @@ defmodule SatsLedger.Ledger do
           {:ok, Transfer.t()}
           | {:error, :not_found | :insufficient_funds | :same_account | Ecto.Changeset.t()}
   def transfer(attrs, idempotency_key) do
+    # :telemetry.span/3 runs the function and emits events around it:
+    #   [:sats_ledger, :transfer, :start]     before, with the start metadata
+    #   [:sats_ledger, :transfer, :stop]      after, with `duration` and the
+    #                                         stop metadata the function returns
+    #   [:sats_ledger, :transfer, :exception] instead of :stop if it raises
+    # The function returns `{result, stop_metadata}`; `result` is passed back
+    # to our caller unchanged.
+    :telemetry.span([:sats_ledger, :transfer], %{amount: attrs[:amount]}, fn ->
+      result = do_transfer(attrs, idempotency_key)
+      {result, stop_metadata(result)}
+    end)
+  end
+
+  # Metadata for the :stop event. Every outcome maps to an atom (a changeset
+  # becomes :invalid) so a metric tagged by `result` has few distinct values.
+  defp stop_metadata({:ok, %Transfer{replayed: replayed}}),
+    do: %{result: :ok, replayed: replayed}
+
+  defp stop_metadata({:error, %Ecto.Changeset{}}), do: %{result: :invalid}
+  defp stop_metadata({:error, reason}) when is_atom(reason), do: %{result: reason}
+
+  defp do_transfer(attrs, idempotency_key) do
     changeset =
       Transfer.changeset(%Transfer{idempotency_key: idempotency_key}, %{
         from_account_id: attrs[:from_id],
