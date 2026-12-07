@@ -5,7 +5,7 @@ Rules for every change in this repository. Topic rules live in `.agents/rules/`;
 ## Always
 
 - Money is integer sats, never floats. A balance is never stored: it is the sum of the account's ledger entries, and the sum of all entries is always 0.
-- The owner is learning Elixir and hand-writes the core — the price GenServer, the `Ecto.Multi` transfer and the concurrency test. Never write or rewrite those unless the issue says so.
+- The owner is new to Elixir and reviews the finished project: write plainly-structured, idiomatic code, with a short comment wherever an Elixir/OTP or locking choice is non-obvious.
 - Use `Req` for HTTP; never `:httpoison`, `:tesla` or `:httpc`.
 - Never add a dependency unless the issue asks for it.
 
