@@ -11,6 +11,13 @@ defmodule SatsLedger.LedgerTelemetryTest do
   @stop [:sats_ledger, :transfer, :stop]
 
   setup do
+    external = external_account_fixture()
+    alice = account_fixture(%{name: "alice"})
+    bob = account_fixture(%{name: "bob"})
+    fund(external, alice, 1_000)
+
+    # Attached only now, after the funding transfer above, so the events the
+    # tests assert on can only come from the transfer the test itself makes.
     # A unique handler id, detached when the test ends, so handlers never leak.
     handler_id = "ledger-telemetry-test-#{System.unique_integer([:positive])}"
     test_pid = self()
@@ -25,11 +32,6 @@ defmodule SatsLedger.LedgerTelemetryTest do
     )
 
     on_exit(fn -> :telemetry.detach(handler_id) end)
-
-    external = external_account_fixture()
-    alice = account_fixture(%{name: "alice"})
-    bob = account_fixture(%{name: "bob"})
-    fund(external, alice, 1_000)
 
     %{alice: alice, bob: bob}
   end

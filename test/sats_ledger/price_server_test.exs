@@ -69,8 +69,17 @@ defmodule SatsLedger.PriceServerTest do
   end
 
   # The supervisor restarts the child right after the :DOWN; poll the name
-  # (no sleep) until the new process has registered.
-  defp wait_for_restart(name, old_pid) do
+  # (no sleep) until the new process has registered. Bounded, so a server that
+  # never comes back fails the test instead of hanging it.
+  @max_restart_checks 10_000
+
+  defp wait_for_restart(name, old_pid, checks_left \\ @max_restart_checks)
+
+  defp wait_for_restart(name, _old_pid, 0) do
+    flunk("#{inspect(name)} was not restarted after #{@max_restart_checks} checks")
+  end
+
+  defp wait_for_restart(name, old_pid, checks_left) do
     case GenServer.whereis(name) do
       pid when is_pid(pid) and pid != old_pid ->
         _ = :sys.get_state(pid)
@@ -78,7 +87,7 @@ defmodule SatsLedger.PriceServerTest do
 
       _ ->
         :erlang.yield()
-        wait_for_restart(name, old_pid)
+        wait_for_restart(name, old_pid, checks_left - 1)
     end
   end
 end
