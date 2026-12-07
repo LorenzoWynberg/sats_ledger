@@ -11,6 +11,12 @@ config :sats_ledger,
   ecto_repos: [SatsLedger.Repo],
   generators: [timestamp_type: :utc_datetime]
 
+# BTC/USD price poller: `interval` is milliseconds between fetches;
+# `req_options` are merged into every Req request (tests use it to stub HTTP).
+config :sats_ledger, SatsLedger.PriceServer,
+  interval: 30_000,
+  req_options: []
+
 # Configure the endpoint
 config :sats_ledger, SatsLedgerWeb.Endpoint,
   url: [host: "localhost"],

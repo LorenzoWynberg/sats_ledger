@@ -56,3 +56,7 @@ config :phoenix, :plug_init_mode, :runtime
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+# Route PriceServer's HTTP through Req.Test stubs so no test reaches Coinbase.
+config :sats_ledger, SatsLedger.PriceServer,
+  req_options: [plug: {Req.Test, SatsLedger.PriceServer}]
