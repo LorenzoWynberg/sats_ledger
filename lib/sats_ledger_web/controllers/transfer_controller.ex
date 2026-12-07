@@ -11,8 +11,11 @@ defmodule SatsLedgerWeb.TransferController do
 
     with {:ok, key} <- idempotency_key(conn),
          {:ok, transfer} <- Ledger.transfer(attrs, key) do
-      # 201 for a new transfer; 200 when the key was already used and the
-      # stored transfer is returned unchanged.
+      # 201 for a new transfer; 200 when the key was already used for this
+      # same request (same sender, receiver and amount) and the stored
+      # transfer is returned unchanged. A different request under a used key
+      # never gets here: Ledger.transfer/2 returns :idempotency_conflict,
+      # which the FallbackController renders as 422.
       conn
       |> put_status(if transfer.replayed, do: :ok, else: :created)
       |> render(:show, transfer: transfer)
