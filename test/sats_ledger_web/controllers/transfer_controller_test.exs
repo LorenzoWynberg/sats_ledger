@@ -34,6 +34,21 @@ defmodule SatsLedgerWeb.TransferControllerTest do
     assert Ledger.balance(bob.id) == 400
   end
 
+  test "a reused Idempotency-Key with a different body is a 422 conflict", %{
+    conn: conn,
+    alice: alice,
+    bob: bob
+  } do
+    body = %{from_id: alice.id, to_id: bob.id, amount: 400}
+    conn |> post(~p"/api/transfers", body) |> json_response(201)
+
+    response =
+      conn |> post(~p"/api/transfers", %{body | amount: 500}) |> json_response(422)
+
+    assert response == %{"errors" => %{"detail" => "idempotency_conflict"}}
+    assert Ledger.balance(bob.id) == 400
+  end
+
   test "requires the Idempotency-Key header", %{alice: alice, bob: bob} do
     for conn <- [build_conn(), put_req_header(build_conn(), "idempotency-key", "")] do
       conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: 1})
