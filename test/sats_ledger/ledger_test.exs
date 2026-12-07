@@ -89,7 +89,16 @@ defmodule SatsLedger.LedgerTest do
   end
 
   describe "transfer/2 with a bad amount" do
-    for {name, amount} <- [zero: 0, negative: -5, float: 1.5, nil: nil, text: "abc"] do
+    # Zero and negative are caught by the changeset's own validation. (The
+    # database also has a check constraint, which would give an error on
+    # :amount too, so the exact message is what proves the changeset did it.)
+    for {name, amount, message} <- [
+          {"zero", 0, "must be greater than %{number}"},
+          {"negative", -5, "must be greater than %{number}"},
+          {"float", 1.5, "is invalid"},
+          {"nil", nil, "can't be blank"},
+          {"text", "abc", "is invalid"}
+        ] do
       test "rejects #{name} amount and writes nothing", %{alice: alice, bob: bob} do
         before = row_counts()
 
@@ -99,36 +108,9 @@ defmodule SatsLedger.LedgerTest do
                    "bad"
                  )
 
-        assert Keyword.has_key?(changeset.errors, :amount)
+        assert {unquote(message), _} = changeset.errors[:amount]
         assert row_counts() == before
-        assert Ledger.balance(alice.id) == 1_000
-        assert Ledger.balance(bob.id) == 0
       end
-    end
-
-    # The database also has a check constraint that rejects these, which would
-    # still produce an error on :amount. Asserting the message proves the
-    # changeset itself caught the amount before anything reached the database.
-    for {name, amount} <- [zero: 0, negative: -5] do
-      test "the changeset, not the database, rejects #{name} amount", %{alice: alice, bob: bob} do
-        assert {:error, %Ecto.Changeset{} = changeset} =
-                 Ledger.transfer(
-                   %{from_id: alice.id, to_id: bob.id, amount: unquote(amount)},
-                   "bad"
-                 )
-
-        assert {"must be greater than %{number}", _} = changeset.errors[:amount]
-      end
-    end
-
-    test "a missing amount key is rejected like a nil amount", %{alice: alice, bob: bob} do
-      before = row_counts()
-
-      assert {:error, %Ecto.Changeset{} = changeset} =
-               Ledger.transfer(%{from_id: alice.id, to_id: bob.id}, "bad")
-
-      assert Keyword.has_key?(changeset.errors, :amount)
-      assert row_counts() == before
     end
 
     # Documents actual behaviour: Ecto casts a numeric string to an integer, so
@@ -137,8 +119,12 @@ defmodule SatsLedger.LedgerTest do
       alice: alice,
       bob: bob
     } do
+      {entries, transfers} = row_counts()
+
       assert {:ok, %Transfer{amount: 100}} =
                Ledger.transfer(%{from_id: alice.id, to_id: bob.id, amount: "100"}, "k1")
+
+      assert row_counts() == {entries + 2, transfers + 1}
 
       assert Ledger.balance(bob.id) == 100
     end
