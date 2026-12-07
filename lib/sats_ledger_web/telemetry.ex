@@ -52,6 +52,13 @@ defmodule SatsLedgerWeb.Telemetry do
         unit: {:native, :millisecond}
       ),
 
+      # Ledger Metrics
+      summary("sats_ledger.transfer.stop.duration",
+        unit: {:native, :millisecond},
+        tags: [:result]
+      ),
+      counter("sats_ledger.transfer.stop.duration", tags: [:result]),
+
       # Database Metrics
       summary("sats_ledger.repo.query.total_time",
         unit: {:native, :millisecond},
