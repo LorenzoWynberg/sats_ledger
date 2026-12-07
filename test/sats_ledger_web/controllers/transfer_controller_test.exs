@@ -79,4 +79,17 @@ defmodule SatsLedgerWeb.TransferControllerTest do
     conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: -1})
     assert %{"errors" => %{"amount" => [_]}} = json_response(conn, 422)
   end
+
+  # Ids outside Postgres's bigint range cannot be sent to the database at all;
+  # they must come back as a 422 changeset error, never a raise (a 500).
+  test "returns 422 for an id below the bigint range", %{conn: conn, alice: alice, bob: bob} do
+    for body <- [
+          %{from_id: -(10 ** 30), to_id: bob.id, amount: 1},
+          %{from_id: alice.id, to_id: -(10 ** 30), amount: 1}
+        ] do
+      conn = post(conn, ~p"/api/transfers", body)
+      assert %{"errors" => %{}} = errors = json_response(conn, 422)
+      assert [_] = errors["errors"] |> Map.values() |> List.flatten()
+    end
+  end
 end

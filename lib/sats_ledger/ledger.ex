@@ -14,7 +14,8 @@ defmodule SatsLedger.Ledger do
   alias SatsLedger.Ledger.{Account, Entry, Transfer}
 
   # Ids are Postgres bigints; a larger integer cannot even be sent in a query.
-  @max_id 9_223_372_036_854_775_807
+  # Transfer owns the bound so both modules agree on it.
+  @max_id Transfer.max_id()
 
   @doc """
   Creates a user account. See `Account.changeset/2` for why `kind` cannot be
