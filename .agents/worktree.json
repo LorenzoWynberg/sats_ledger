@@ -17,5 +17,5 @@
     "report": "bash scripts/reclaim_test_dbs.sh",
     "drop": "bash scripts/reclaim_test_dbs.sh --drop"
   },
-  "briefConventions": "Gates are parallel-safe: each worktree gets its own test database. `gate` runs `mix test --stale` (only tests whose modules changed); `fullGate` is the cold full suite. Branch as feature/<issue>-<slug>; PRs target main. The project owner is learning Elixir and hand-writes the core (PriceServer GenServer, the Ecto.Multi transfer, the concurrency test) — never write or rewrite those files unless the issue says so; agent slices build around them."
+  "briefConventions": "Gates are parallel-safe: each worktree gets its own test database. `gate` runs `mix test --stale` (only tests whose modules changed); `fullGate` is the cold full suite. Branch as feature/<issue>-<slug>; PRs target main. The owner is new to Elixir and reviews at epic ends: write idiomatic, plainly-structured code with short comments explaining the Elixir/OTP concept where it is non-obvious (why handle_continue, why ORDER BY id FOR UPDATE), and put a one-paragraph 'how this works' note in each PR body."
 }
