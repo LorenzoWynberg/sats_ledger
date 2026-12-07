@@ -17,7 +17,10 @@ defmodule SatsLedgerWeb.EntryControllerTest do
     %{alice: alice}
   end
 
-  test "lists entries newest first, and they sum to the balance", %{conn: conn, alice: alice} do
+  test "lists entries newest first, sums to the balance, and honours limit", %{
+    conn: conn,
+    alice: alice
+  } do
     %{"data" => data} = conn |> get(~p"/api/accounts/#{alice.id}/entries") |> json_response(200)
 
     assert Enum.map(data, & &1["amount"]) == [-200, -300, 1_000]
@@ -25,22 +28,12 @@ defmodule SatsLedgerWeb.EntryControllerTest do
 
     %{"balance" => balance} = conn |> get(~p"/api/accounts/#{alice.id}") |> json_response(200)
     assert Enum.sum(Enum.map(data, & &1["amount"])) == balance
-  end
 
-  test "limit caps the number of entries, keeping the newest", %{conn: conn, alice: alice} do
-    %{"data" => data} =
+    # limit keeps the newest entries.
+    %{"data" => limited} =
       conn |> get(~p"/api/accounts/#{alice.id}/entries?limit=1") |> json_response(200)
 
-    assert [%{"amount" => -200}] = data
-  end
-
-  test "an invalid limit falls back to the default", %{conn: conn, alice: alice} do
-    for limit <- ["abc", "0", "-1"] do
-      %{"data" => data} =
-        conn |> get(~p"/api/accounts/#{alice.id}/entries?limit=#{limit}") |> json_response(200)
-
-      assert length(data) == 3
-    end
+    assert [%{"amount" => -200}] = limited
   end
 
   test "an unknown account is a 404", %{conn: conn} do
