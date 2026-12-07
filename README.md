@@ -207,6 +207,7 @@ below are produced by `SatsLedgerWeb.FallbackController`: a controller returns
 | Status | Body | When |
 |---|---|---|
 | 400 | `{"errors":{"detail":"missing_idempotency_key"}}` | `POST /api/transfers` without a non-empty `Idempotency-Key` header |
+| 400 | `{"errors":{"detail":"invalid_idempotency_key"}}` | `POST /api/transfers` with an `Idempotency-Key` header that is not valid UTF-8 |
 | 404 | `{"errors":{"detail":"not_found"}}` | unknown account id (in the URL, or `from_id` / `to_id` in a transfer) |
 | 422 | `{"errors":{"detail":"insufficient_funds"}}` | the sender is a user account and its balance is below `amount` |
 | 422 | `{"errors":{"detail":"same_account"}}` | `from_id` equals `to_id` |

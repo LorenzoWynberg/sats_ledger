@@ -22,6 +22,9 @@ defmodule SatsLedgerWeb.FallbackController do
   def call(conn, {:error, :missing_idempotency_key}),
     do: error(conn, :bad_request, :missing_idempotency_key)
 
+  def call(conn, {:error, :invalid_idempotency_key}),
+    do: error(conn, :bad_request, :invalid_idempotency_key)
+
   def call(conn, {:error, reason})
       when reason in [:insufficient_funds, :same_account, :idempotency_conflict],
       do: error(conn, :unprocessable_entity, reason)

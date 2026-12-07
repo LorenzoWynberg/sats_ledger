@@ -58,6 +58,14 @@ defmodule SatsLedgerWeb.TransferControllerTest do
     assert Ledger.balance(bob.id) == 0
   end
 
+  test "an Idempotency-Key that is not valid UTF-8 is a 400", %{alice: alice, bob: bob} do
+    conn = put_req_header(build_conn(), "idempotency-key", <<0xFF, 0xFE>>)
+    conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: 1})
+
+    assert %{"errors" => %{"detail" => "invalid_idempotency_key"}} = json_response(conn, 400)
+    assert Ledger.balance(bob.id) == 0
+  end
+
   test "maps ledger errors to statuses", %{conn: conn, alice: alice, bob: bob} do
     cases = [
       {%{from_id: alice.id, to_id: bob.id, amount: 5_000}, 422, "insufficient_funds"},

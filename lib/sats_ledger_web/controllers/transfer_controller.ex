@@ -24,8 +24,13 @@ defmodule SatsLedgerWeb.TransferController do
 
   defp idempotency_key(conn) do
     case get_req_header(conn, "idempotency-key") do
-      [key | _] when key != "" -> {:ok, key}
-      _ -> {:error, :missing_idempotency_key}
+      # A header can carry any bytes. Postgres rejects a string that is not
+      # valid UTF-8 and the request would crash with a 500, so refuse it here.
+      [key | _] when key != "" ->
+        if String.valid?(key), do: {:ok, key}, else: {:error, :invalid_idempotency_key}
+
+      _ ->
+        {:error, :missing_idempotency_key}
     end
   end
 end
