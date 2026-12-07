@@ -1,0 +1,21 @@
+{
+  "integrationBranch": "main",
+  "install": "mix deps.get --check-locked",
+  "gate": "MIX_ENV=test mix compile --warnings-as-errors && mix format --check-formatted && mix test --stale",
+  "fullGate": "MIX_ENV=test mix compile --force --warnings-as-errors && mix format --check-formatted && mix test",
+  "preflight": "mix format --check-formatted",
+  "targetedTest": "mix test {files}",
+  "format": "mix format",
+  "upstreamFindings": true,
+  "sharedResources": [
+    {
+      "resource": "the local Postgres test database the suite creates, migrates and writes (the Epic 2 concurrency test writes outside the sandbox)",
+      "isolatedBy": "config/test.exs names the database sats_ledger_test_<8 hex of sha256(worktree path)>, the path taken from `git rev-parse --path-format=absolute --show-toplevel`; the `test` alias creates and migrates it, and test/test_helper.exs re-asserts COMMENT ON DATABASE 'pipeline-worktree;clone=<git common dir>;path=<worktree>' on every run. Config is read by every mix invocation, so a directly-run test file is isolated too"
+    }
+  ],
+  "reclaim": {
+    "report": "bash scripts/reclaim_test_dbs.sh",
+    "drop": "bash scripts/reclaim_test_dbs.sh --drop"
+  },
+  "briefConventions": "Gates are parallel-safe: each worktree gets its own test database. `gate` runs `mix test --stale` (only tests whose modules changed); `fullGate` is the cold full suite. Branch as feature/<issue>-<slug>; PRs target main. The project owner is learning Elixir and hand-writes the core (PriceServer GenServer, the Ecto.Multi transfer, the concurrency test) — never write or rewrite those files unless the issue says so; agent slices build around them."
+}

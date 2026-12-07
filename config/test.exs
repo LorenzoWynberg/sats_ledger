@@ -5,11 +5,38 @@ import Config
 # The MIX_TEST_PARTITION environment variable can be used
 # to provide built-in test partitioning in CI environment.
 # Run `mix help test` for more information.
+#
+# Each git worktree gets its own test database, so agents gating in parallel
+# worktrees never share rows or migrations. The name is a hash of the worktree
+# path from `git rev-parse --show-toplevel` (never $PWD, which spells a
+# symlinked path differently). test/test_helper.exs marks the database with
+# that path; scripts/reclaim_test_dbs.sh reads the mark to drop the databases
+# of removed worktrees.
+git_path = fn flag ->
+  case System.cmd("git", ["rev-parse", "--path-format=absolute", flag], stderr_to_stdout: true) do
+    {out, 0} -> String.trim(out)
+    _ -> nil
+  end
+end
+
+worktree = git_path.("--show-toplevel")
+clone = git_path.("--git-common-dir")
+
+worktree_suffix =
+  if worktree,
+    do:
+      "_" <> (:crypto.hash(:sha256, worktree) |> Base.encode16(case: :lower) |> binary_part(0, 8)),
+    else: ""
+
+config :sats_ledger,
+       :worktree_db_mark,
+       worktree && "pipeline-worktree;clone=#{clone};path=#{worktree}"
+
 config :sats_ledger, SatsLedger.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
-  database: "sats_ledger_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "sats_ledger_test#{worktree_suffix}#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
