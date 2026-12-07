@@ -20,6 +20,7 @@ defmodule SatsLedgerWeb.Router do
     resources "/accounts", AccountController, only: [:index, :create, :show]
     get "/accounts/:id/entries", EntryController, :index
     get "/price", PriceController, :show
+    get "/transfers", TransferController, :index
     post "/transfers", TransferController, :create
   end
 end

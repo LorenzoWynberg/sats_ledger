@@ -67,7 +67,7 @@ demo and wrong for anything real.
 ## API
 
 All routes are under `/api` and speak JSON. Send `content-type: application/json`
-on requests with a body. The six routes:
+on requests with a body. The seven routes:
 
 | Method | Path | What it does |
 |---|---|---|
@@ -75,6 +75,7 @@ on requests with a body. The six routes:
 | POST | `/api/accounts` | Create a user account |
 | GET | `/api/accounts/:id` | Show an account and its balance |
 | GET | `/api/accounts/:id/entries` | List an account's entries, newest first |
+| GET | `/api/transfers` | List transfers, newest first; `account_id` narrows to one account |
 | POST | `/api/transfers` | Move sats between two accounts |
 | GET | `/api/price` | Latest BTC/USD price |
 

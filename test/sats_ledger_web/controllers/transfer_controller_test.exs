@@ -13,6 +13,22 @@ defmodule SatsLedgerWeb.TransferControllerTest do
     %{conn: put_req_header(conn, "idempotency-key", "key-1"), alice: alice, bob: bob}
   end
 
+  describe "GET /api/transfers" do
+    test "lists transfers newest first, optionally for one account", ctx do
+      carol = account_fixture(%{name: "carol"})
+      {:ok, t1} = Ledger.transfer(%{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 1}, "l-1")
+      {:ok, t2} = Ledger.transfer(%{from_id: ctx.alice.id, to_id: carol.id, amount: 2}, "l-2")
+
+      ids = fn conn -> for t <- json_response(conn, 200)["data"], do: t["id"] end
+
+      assert [newest, next | _deposit] = ids.(get(ctx.conn, ~p"/api/transfers"))
+      assert {newest, next} == {t2.id, t1.id}
+      assert ids.(get(ctx.conn, ~p"/api/transfers?account_id=#{carol.id}")) == [t2.id]
+      assert ids.(get(ctx.conn, ~p"/api/transfers?account_id=#{carol.id}&limit=x")) == [t2.id]
+      assert json_response(get(ctx.conn, ~p"/api/transfers?account_id=999999"), 404)
+    end
+  end
+
   test "creates a transfer with 201", %{conn: conn, alice: alice, bob: bob} do
     conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: 400})
 

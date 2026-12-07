@@ -116,9 +116,10 @@
 
   /* History */
   .history { margin-top: 28px; }
-  .history ol { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+  .history ol { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); max-height: 460px; overflow-y: auto; }
   .history li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
   .history li:first-child { border-top: 0; }
+  .history-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
   .history .what { font-weight: 500; }
   .history .when { color: var(--muted); font-size: 14px; }
   .history .amt { font-weight: 700; }
@@ -198,8 +199,12 @@
       <div class="people" id="people"></div>
 
       <section class="history" id="history" aria-live="polite">
-        <h3 id="history-title">History</h3>
-        <ol id="history-list"><li class="empty">Pick a person to see every payment in and out of their account.</li></ol>
+        <div class="history-head">
+          <h3 id="history-title">All payments</h3>
+          <button type="button" class="swap" id="show-all" hidden>Show everyone</button>
+        </div>
+        <p class="hint" id="history-hint" style="margin:-8px 0 12px">Click a person to see only their payments.</p>
+        <ol id="history-list"><li class="empty">Loading…</li></ol>
       </section>
     </main>
 
@@ -308,7 +313,7 @@ async function refresh() {
   renderSupply();
   renderPeople(before);
   renderSelects();
-  if (selected) loadHistory(selected);
+  loadHistory();
 }
 
 function renderSupply() {
@@ -392,20 +397,35 @@ function renderSelects() {
   updateUsdHint();
 }
 
-async function loadHistory(id) {
+// Every payment by default; with a person picked, only theirs, told from
+// their side ("Received from bob"). Clicking the picked person again, or
+// "Show everyone", goes back to all payments.
+async function loadHistory(id = selected) {
   selected = id;
   document.querySelectorAll(".person").forEach((c) => c.setAttribute("aria-pressed", String(Number(c.dataset.id) === id)));
-  const p = byId(id);
-  $("history-title").textContent = `${p ? p.name : "Account"}'s history`;
-  const { json } = await api("GET", `/api/accounts/${id}/entries?limit=200`);
-  $("history-list").innerHTML = json.data.length ? json.data.map((e) => {
-    const inbound = e.amount > 0;
-    return `<li>
-      <div><div class="what">${inbound ? "Received" : "Sent"}</div>
-      <div class="when">Payment #${e.transfer_id}, ${when(e.inserted_at)}</div></div>
-      <div class="amt ${inbound ? "in" : "out"}">${inbound ? "+" : "−"}${fmt(Math.abs(e.amount))} sats</div>
-    </li>`;
-  }).join("") : `<li class="empty">No payments yet. Send some sats to ${esc(p.name)} to start.</li>`;
+  const p = id && byId(id);
+  $("history-title").textContent = p ? `${p.name}'s payments` : "All payments";
+  $("show-all").hidden = !p;
+  $("history-hint").hidden = !!p;
+
+  const path = p ? `/api/transfers?account_id=${id}&limit=200` : "/api/transfers?limit=200";
+  const { json } = await api("GET", path);
+  $("history-list").innerHTML = json.data.length ? json.data.map((t) => row(t, p)).join("")
+    : p ? `<li class="empty">No payments yet. Send some sats to ${esc(p.name)} to start.</li>`
+        : `<li class="empty">No payments yet. Use Add sats on a person, then send some to someone else.</li>`;
+}
+
+function row(t, person) {
+  const deposit = byId(t.from_id)?.kind === "external";
+  const meta = `<div class="when">Payment #${t.id}, ${when(t.inserted_at)}</div>`;
+  if (!person) {
+    const what = deposit ? `Deposit to ${esc(nameOf(t.to_id))}` : `${esc(nameOf(t.from_id))} paid ${esc(nameOf(t.to_id))}`;
+    return `<li><div><div class="what">${what}</div>${meta}</div><div class="amt">${fmt(t.amount)} sats</div></li>`;
+  }
+  const inbound = t.to_id === person.id;
+  const what = deposit ? "Deposit" : inbound ? `Received from ${esc(nameOf(t.from_id))}` : `Sent to ${esc(nameOf(t.to_id))}`;
+  return `<li><div><div class="what">${what}</div>${meta}</div>
+    <div class="amt ${inbound ? "in" : "out"}">${inbound ? "+" : "−"}${fmt(t.amount)} sats</div></li>`;
 }
 
 function when(iso) {
@@ -553,11 +573,11 @@ $("people").addEventListener("click", (e) => {
     return;
   }
   const card = e.target.closest(".person");
-  if (card) loadHistory(Number(card.dataset.id));
+  if (card) { const id = Number(card.dataset.id); loadHistory(id === selected ? null : id); }
 });
 $("people").addEventListener("keydown", (e) => {
   const card = e.target.closest(".person");
-  if (card && e.target === card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); loadHistory(Number(card.dataset.id)); }
+  if (card && e.target === card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); const id = Number(card.dataset.id); loadHistory(id === selected ? null : id); }
 });
 $("people").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -570,6 +590,7 @@ $("people").addEventListener("submit", async (e) => {
   $("new-name")?.focus();
 });
 $("send").addEventListener("click", send);
+$("show-all").addEventListener("click", () => loadHistory(null));
 $("swap").addEventListener("click", () => {
   const f = $("from").value, t = $("to").value;
   if (!byId(t) || byId(f)?.kind === "external") return;

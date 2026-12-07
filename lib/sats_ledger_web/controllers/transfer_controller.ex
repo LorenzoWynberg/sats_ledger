@@ -6,6 +6,23 @@ defmodule SatsLedgerWeb.TransferController do
   # Any `{:error, _}` an action returns is rendered by the FallbackController.
   action_fallback SatsLedgerWeb.FallbackController
 
+  # Every transfer, or with `account_id` only those into or out of that
+  # account (an unknown account is a 404, as for entries).
+  def index(conn, params) do
+    with {:ok, opts} <- account_filter(params["account_id"]) do
+      transfers =
+        Ledger.list_transfers([limit: SatsLedgerWeb.Limit.parse(params["limit"])] ++ opts)
+
+      render(conn, :index, transfers: transfers)
+    end
+  end
+
+  defp account_filter(nil), do: {:ok, []}
+
+  defp account_filter(id) do
+    with {:ok, account} <- Ledger.get_account(id), do: {:ok, [account_id: account.id]}
+  end
+
   def create(conn, params) do
     attrs = %{from_id: params["from_id"], to_id: params["to_id"], amount: params["amount"]}
 

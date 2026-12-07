@@ -90,6 +90,29 @@ defmodule SatsLedger.Ledger do
   end
 
   @doc """
+  Transfers, newest first. `opts` takes `:account_id` (only transfers into or
+  out of that account) and `:limit` (no limit when omitted).
+  """
+  @spec list_transfers(keyword()) :: [Transfer.t()]
+  def list_transfers(opts \\ []) do
+    query = from t in Transfer, order_by: [desc: t.inserted_at, desc: t.id]
+
+    query =
+      case Keyword.get(opts, :account_id) do
+        nil -> query
+        id -> where(query, [t], t.from_account_id == ^id or t.to_account_id == ^id)
+      end
+
+    query =
+      case Keyword.get(opts, :limit) do
+        nil -> query
+        limit -> limit(query, ^limit)
+      end
+
+    Repo.all(query)
+  end
+
+  @doc """
   Moves `amount` sats from `from_id` to `to_id`, at most once per
   `idempotency_key`.
 
