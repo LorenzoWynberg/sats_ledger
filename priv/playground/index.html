@@ -30,6 +30,7 @@
   tbody tr { cursor: pointer; }
   tbody tr:hover { background: #1d212a; }
   tr.selected { background: #232837 !important; }
+  tr.total td { color: var(--muted); border-bottom: none; cursor: default; }
   .neg { color: var(--bad); } .pos { color: var(--ok); }
   .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #2a2f3b; color: var(--muted); }
   .tag.external { background: #3a2a12; color: var(--accent); }
@@ -54,7 +55,7 @@
 <header>
   <h1><span>₿</span> sats_ledger playground</h1>
   <span id="price" class="pill">BTC-USD …</span>
-  <span id="invariant" class="pill">Σ balances …</span>
+  <span id="invariant" class="pill">ledger check …</span>
   <div class="spacer"></div>
   <button id="refresh">Refresh</button>
 </header>
@@ -64,14 +65,14 @@
     <section>
       <h2>Accounts</h2>
       <table>
-        <thead><tr><th>id</th><th>name</th><th>kind</th><th class="num">balance (sats)</th><th class="num">≈ USD</th></tr></thead>
+        <thead><tr><th>id</th><th>name</th><th class="num">balance (sats)</th><th class="num">≈ USD</th></tr></thead>
         <tbody id="accounts"></tbody>
       </table>
       <form id="create" style="margin-top:12px">
         <input id="name" placeholder="new account name" required maxlength="255">
         <button class="primary">Create account</button>
       </form>
-      <p class="hint">Click a row to see its entries. Account 1 is the external account, not a customer: it stands for the outside world. Every deposit is a transfer from it, so its negative balance is the total brought into the ledger, and all balances sum to 0. Customer accounts can never go below 0.</p>
+      <p class="hint">Click a row to see its entries. Balances can never go below 0. To add sats, pick "deposit from outside" as the sender. The check at the top confirms customers hold exactly what was deposited, nothing created or lost.</p>
     </section>
 
     <section>
@@ -112,7 +113,7 @@
         <button id="pingpong" type="button">N concurrent, both directions</button>
         <button id="storm" type="button">N concurrent retries, same key</button>
       </div>
-      <p class="hint">All requests go out at once. The row locks mean no user balance goes below 0, and the sum of every balance stays 0.</p>
+      <p class="hint">All requests go out at once. The row locks mean no user balance goes below 0, and customers always hold exactly what was deposited.</p>
       <div id="stress" class="result"></div>
     </section>
 
@@ -151,29 +152,41 @@ function log(method, path, status, json, key) {
   $("log").prepend(div);
 }
 
+// The external account is not a customer: it stands for the outside world,
+// and its balance is minus everything ever deposited. So the page shows it as
+// a positive "deposited" total, and checks that customers hold exactly that.
+function ledgerCheck() {
+  const ext = accounts.find((a) => a.kind === "external");
+  const deposited = ext ? -ext.balance : 0;
+  const held = accounts.filter((a) => a.kind === "user").reduce((s, a) => s + a.balance, 0);
+  return { deposited, held, ok: deposited === held };
+}
+
 async function loadAccounts() {
   const { json } = await api("GET", "/api/accounts", null, null, { quiet: true });
   accounts = json.data;
-  const total = accounts.reduce((s, a) => s + a.balance, 0);
+  const customers = accounts.filter((a) => a.kind === "user");
+  const { deposited, held, ok } = ledgerCheck();
   const inv = $("invariant");
-  inv.textContent = `Σ all balances = ${fmt(total)} ${total === 0 ? "✓" : "✗"}`;
-  inv.className = "pill " + (total === 0 ? "ok" : "bad");
+  inv.textContent = `deposited ${fmt(deposited)} = held ${fmt(held)} ${ok ? "✓" : "✗"}`;
+  inv.className = "pill " + (ok ? "ok" : "bad");
 
-  $("accounts").innerHTML = accounts.map((a) => `
+  $("accounts").innerHTML = customers.map((a) => `
     <tr data-id="${a.id}" class="${a.id === selected ? "selected" : ""}">
       <td>${a.id}</td><td>${escape(a.name)}</td>
-      <td><span class="tag ${a.kind}">${a.kind}</span></td>
-      <td class="num ${a.balance < 0 ? "neg" : ""}">${fmt(a.balance)}</td>
+      <td class="num">${fmt(a.balance)}</td>
       <td class="num">${usd(a.balance)}</td>
-    </tr>`).join("");
+    </tr>`).join("") + `
+    <tr class="total"><td></td><td>total held for customers</td>
+      <td class="num">${fmt(held)}</td><td class="num">${usd(held)}</td></tr>`;
 
-  for (const sel of [$("from"), $("to")]) {
-    const keep = sel.value;
-    sel.innerHTML = accounts.map((a) => `<option value="${a.id}">${a.id} · ${escape(a.name)}</option>`).join("");
-    if (keep) sel.value = keep;
-  }
-  if (!$("to").value || $("to").value === $("from").value) {
-    const other = accounts.find((a) => String(a.id) !== $("from").value);
+  const option = (a) => `<option value="${a.id}">${a.id} · ${escape(a.name)}</option>`;
+  const ext = accounts.find((a) => a.kind === "external");
+  const fill = (sel, html) => { const keep = sel.value; sel.innerHTML = html; if (keep) sel.value = keep; };
+  fill($("from"), (ext ? `<option value="${ext.id}">⬇ deposit from outside</option>` : "") + customers.map(option).join(""));
+  fill($("to"), customers.map(option).join(""));
+  if ($("to").value === $("from").value) {
+    const other = customers.find((a) => String(a.id) !== $("from").value);
     if (other) $("to").value = other.id;
   }
   if (selected) loadEntries(selected);
@@ -255,7 +268,7 @@ async function fire(label, n, makeReq) {
   $("stress").textContent = `${label}: ${n} requests in ${ms} ms\n` +
     Object.entries(tally).map(([k, v]) => `  ${v} × ${k}`).join("\n") +
     "\nbalances:\n" + lines.join("\n") +
-    `\nΣ all balances = ${fmt(accounts.reduce((s, a) => s + a.balance, 0))}`;
+    `\ndeposited ${fmt(ledgerCheck().deposited)} = held ${fmt(ledgerCheck().held)} ${ledgerCheck().ok ? "✓" : "✗"}`;
   log("POST", `/api/transfers × ${n}`, results.some((r) => r.status >= 500) ? 500 : 200, tally);
   buttons.forEach((b) => (b.disabled = false));
 }
