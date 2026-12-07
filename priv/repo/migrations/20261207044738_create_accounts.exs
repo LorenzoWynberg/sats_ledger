@@ -7,10 +7,18 @@ defmodule SatsLedger.Repo.Migrations.CreateAccounts do
     create table(:accounts) do
       add :name, :string, null: false
       add :kind, :string, null: false, default: "user"
+      # The account's Ed25519 public key, registered by the person's wallet.
+      # Payments from the account must be signed by the matching private key,
+      # which never leaves their device. NULL until the account is set up.
+      add :public_key, :binary
+      # SHA-256 of the one-time setup code, until the account is set up.
+      add :setup_code_hash, :binary
 
       timestamps(type: :utc_datetime)
     end
 
     create constraint(:accounts, :kind_must_be_known, check: "kind IN ('user', 'external')")
+    create unique_index(:accounts, [:public_key])
+    create unique_index(:accounts, [:setup_code_hash])
   end
 end
