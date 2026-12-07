@@ -28,3 +28,6 @@ sats_ledger-*.tar
 
 # Pipeline: this clone's own worktree values
 .agents/worktree.overrides.json
+
+# Playwright MCP screenshots and logs
+/.playwright-mcp/

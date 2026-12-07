@@ -4,295 +4,586 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sats_ledger playground</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><circle cx=%2216%22 cy=%2216%22 r=%2216%22 fill=%22%23e8890c%22/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #0f1115; --panel: #171a21; --line: #262b36; --text: #e6e8ee; --muted: #8b93a7;
-    --accent: #f7931a; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
-    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    --paper: #edf0f3;
+    --surface: #ffffff;
+    --ink: #16213a;
+    --muted: #5b6478;
+    --line: #d5dae1;
+    --sat: #e8890c;
+    --in: #187a52;
+    --out: #b23a2a;
+    --radius-lg: 14px;
+    --radius-sm: 8px;
+    --font: "Schibsted Grotesk", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
-  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 16px; margin: 0; }
-  header h1 span { color: var(--accent); }
-  .pill { font-family: var(--mono); font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); }
-  .pill.ok { color: var(--ok); border-color: #23462c; }
-  .pill.bad { color: var(--bad); border-color: #5a2522; }
-  .spacer { flex: 1; }
-  main { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; padding: 16px 24px; }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-  section h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-  .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
-  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 13px; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  th { color: var(--muted); font-weight: 500; }
-  td.num, th.num { text-align: right; }
-  tbody tr { cursor: pointer; }
-  tbody tr:hover { background: #1d212a; }
-  tr.selected { background: #232837 !important; }
-  tr.total td { color: var(--muted); border-bottom: none; cursor: default; }
-  .neg { color: var(--bad); } .pos { color: var(--ok); }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #2a2f3b; color: var(--muted); }
-  .tag.external { background: #3a2a12; color: var(--accent); }
-  form, .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  input, select, button { font: inherit; color: var(--text); background: #0f1218; border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; }
-  input { min-width: 0; }
-  input.key { font-family: var(--mono); font-size: 12px; width: 190px; }
-  button { cursor: pointer; background: #222838; }
-  button:hover { border-color: var(--muted); }
-  button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
-  button:disabled { opacity: .5; cursor: wait; }
-  .stack > * + * { margin-top: 16px; }
-  #log { font-family: var(--mono); font-size: 12px; max-height: 340px; overflow: auto; }
-  #log div { padding: 4px 0; border-bottom: 1px dashed var(--line); white-space: pre-wrap; word-break: break-all; }
-  .s2 { color: var(--ok); } .s4 { color: var(--warn); } .s5 { color: var(--bad); }
-  .result { font-family: var(--mono); font-size: 12px; margin-top: 10px; white-space: pre-wrap; }
-  .full { grid-column: 1 / -1; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.5 var(--font);
+  }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--sat); outline-offset: 2px; }
+
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 24px 64px; }
+
+  /* Top bar */
+  .top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+  .brand small { font-weight: 500; color: var(--muted); font-size: 15px; letter-spacing: 0; margin-left: 8px; }
+  .price { color: var(--muted); font-size: 15px; }
+  .price strong { color: var(--ink); font-weight: 600; }
+
+  /* Where every sat is */
+  .supply { margin: 28px 0 32px; }
+  .supply h2 { font-size: 40px; line-height: 1.1; letter-spacing: -0.03em; font-weight: 800; margin: 0 0 4px; }
+  .supply p { margin: 0 0 16px; color: var(--muted); max-width: 64ch; }
+  .bar {
+    display: flex; height: 44px; border-radius: var(--radius-sm); overflow: hidden;
+    background: repeating-linear-gradient(135deg, #dfe3e9 0 6px, #e7eaee 6px 12px);
+  }
+  .bar span {
+    display: flex; align-items: center; padding: 0 10px; min-width: 0;
+    color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden;
+    border-right: 2px solid var(--paper); transition: flex-grow .5s ease;
+  }
+  .bar span:last-child { border-right: 0; }
+  .check { margin-top: 10px; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+  .check.ok { color: var(--in); }
+  .check.bad { color: var(--out); font-weight: 600; }
+
+  /* Main grid */
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } .send { position: static !important; } }
+
+  h3 { font-size: 20px; letter-spacing: -0.01em; margin: 0 0 14px; font-weight: 700; }
+
+  /* People */
+  .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+  .person {
+    position: relative; text-align: left; background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--radius-lg); padding: 16px 16px 14px; cursor: pointer;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .person:hover { border-color: #b7bfcb; }
+  .person[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+  .person .name { font-weight: 700; font-size: 17px; display: flex; align-items: center; gap: 10px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .person .bal { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; margin-top: 10px; line-height: 1.1; }
+  .person .bal small { font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+  .person .usd { color: var(--muted); font-size: 14px; }
+  .person .add {
+    margin-top: 12px; background: none; border: 0; padding: 0; color: var(--ink);
+    font-weight: 600; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+  }
+  .delta {
+    position: absolute; top: 14px; right: 14px; font-weight: 700; font-size: 15px;
+    animation: rise 1.6s ease forwards; pointer-events: none;
+  }
+  .delta.in { color: var(--in); } .delta.out { color: var(--out); }
+  @keyframes rise { 0% { opacity: 0; transform: translateY(6px); } 15% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
+  .person.flash-in { animation: flashIn 1s ease; }
+  .person.flash-out { animation: flashOut 1s ease; }
+  @keyframes flashIn { 0% { background: #e3f3ec; } 100% { background: var(--surface); } }
+  @keyframes flashOut { 0% { background: #f8e7e4; } 100% { background: var(--surface); } }
+
+  .new-person {
+    border: 1.5px dashed #b7bfcb; border-radius: var(--radius-lg); padding: 14px;
+    display: flex; flex-direction: column; gap: 8px; justify-content: center; background: transparent;
+  }
+  .new-person label { font-weight: 600; font-size: 15px; }
+  .new-person .row { display: flex; gap: 8px; }
+
+  input, select {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm);
+    padding: 9px 11px; width: 100%; min-width: 0;
+  }
+  input:hover, select:hover { border-color: #b7bfcb; }
+  .btn {
+    border: 0; border-radius: var(--radius-sm); padding: 10px 16px; font-weight: 600; cursor: pointer;
+    background: var(--ink); color: #fff; white-space: nowrap;
+  }
+  .btn:hover { background: #24325a; }
+  .btn.quiet { background: #e1e6ec; color: var(--ink); }
+  .btn.quiet:hover { background: #d4dae2; }
+  .btn:disabled { opacity: .55; cursor: progress; }
+
+  /* History */
+  .history { margin-top: 28px; }
+  .history ol { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+  .history li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .history li:first-child { border-top: 0; }
+  .history .what { font-weight: 500; }
+  .history .when { color: var(--muted); font-size: 14px; }
+  .history .amt { font-weight: 700; }
+  .amt.in { color: var(--in); } .amt.out { color: var(--out); }
+  .empty { color: var(--muted); padding: 16px; margin: 0; }
+
+  /* Send panel */
+  .send {
+    position: sticky; top: 20px; background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--radius-lg); padding: 20px;
+  }
+  .field { display: grid; gap: 6px; margin-bottom: 14px; }
+  .field > span { font-weight: 600; font-size: 15px; }
+  .amount { position: relative; }
+  .amount input { font-size: 24px; font-weight: 700; padding-right: 56px; }
+  .amount em { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--muted); }
+  .hint { color: var(--muted); font-size: 14px; margin: 0; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chips button { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 4px 12px; font-size: 14px; cursor: pointer; }
+  .chips button:hover { border-color: #b7bfcb; }
+  .send .btn.primary { width: 100%; padding: 13px; font-size: 17px; background: var(--sat); color: #1b1206; }
+  .send .btn.primary:hover { background: #d47c08; }
+  .swap { background: none; border: 0; cursor: pointer; color: var(--muted); font-size: 14px; padding: 0; text-decoration: underline; text-underline-offset: 3px; justify-self: start; }
+  .result { margin-top: 14px; padding: 12px 14px; border-radius: var(--radius-sm); font-size: 15px; display: none; }
+  .result.show { display: block; }
+  .result.good { background: #e3f3ec; color: #0f5138; }
+  .result.info { background: #e8edf6; color: var(--ink); }
+  .result.badr { background: #f8e7e4; color: #7c2418; }
+  .result button { margin-top: 10px; }
+
+  /* Try to break it */
+  .break { margin-top: 40px; }
+  .break > p { color: var(--muted); margin: -6px 0 16px; max-width: 70ch; }
+  .tests { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  /* Subgrid lines up the title, text, button and result rows across all three cards. */
+  .test {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px;
+    display: grid; grid-row: span 4; grid-template-rows: subgrid; gap: 10px; align-content: start;
+  }
+  .test h4 { margin: 0; font-size: 17px; }
+  .test p { margin: 0; color: var(--muted); font-size: 15px; }
+  .test .out { font-size: 15px; color: var(--ink); min-height: 0; }
+  .test .out strong { color: var(--in); }
+
+  /* Under the hood */
+  details { margin-top: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 18px; }
+  summary { cursor: pointer; font-weight: 600; }
+  summary span { color: var(--muted); font-weight: 400; }
+  #log { margin-top: 12px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 320px; overflow: auto; }
+  #log div { padding: 6px 0; border-top: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; }
+  #log b.s2 { color: var(--in); } #log b.s4 { color: #9a6500; } #log b.s5 { color: var(--out); }
+
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1><span>₿</span> sats_ledger playground</h1>
-  <span id="price" class="pill">BTC-USD …</span>
-  <span id="invariant" class="pill">ledger check …</span>
-  <div class="spacer"></div>
-  <button id="refresh">Refresh</button>
-</header>
+<div class="wrap">
+  <header class="top">
+    <h1 class="brand">sats ledger <small>playground</small></h1>
+    <div class="price" id="price">Fetching the bitcoin price…</div>
+  </header>
 
-<main>
-  <div class="stack">
-    <section>
-      <h2>Accounts</h2>
-      <table>
-        <thead><tr><th>id</th><th>name</th><th class="num">balance (sats)</th><th class="num">≈ USD</th></tr></thead>
-        <tbody id="accounts"></tbody>
-      </table>
-      <form id="create" style="margin-top:12px">
-        <input id="name" placeholder="new account name" required maxlength="255">
-        <button class="primary">Create account</button>
-      </form>
-      <p class="hint">Click a row to see its entries. Balances can never go below 0. To add sats, pick "deposit from outside" as the sender. The check at the top confirms customers hold exactly what was deposited, nothing created or lost.</p>
-    </section>
+  <section class="supply" aria-labelledby="supply-title">
+    <h2 id="supply-title"><span id="supply-total">0</span> sats deposited</h2>
+    <p>The bar is everything that came in from outside. Each slice is what one person holds. Payments only move sats between slices, so the slices always fill the bar exactly.</p>
+    <div class="bar" id="bar" role="img" aria-label="How deposited sats are split between people"></div>
+    <div class="check" id="check" role="status"></div>
+  </section>
 
-    <section>
-      <h2>Entries <span id="entries-for"></span></h2>
-      <table>
-        <thead><tr><th>entry</th><th>transfer</th><th class="num">amount</th><th>when</th></tr></thead>
-        <tbody id="entries"><tr><td colspan="4" class="hint">Pick an account.</td></tr></tbody>
-      </table>
-    </section>
+  <div class="grid">
+    <main>
+      <h3>People</h3>
+      <div class="people" id="people"></div>
+
+      <section class="history" id="history" aria-live="polite">
+        <h3 id="history-title">History</h3>
+        <ol id="history-list"><li class="empty">Pick a person to see every payment in and out of their account.</li></ol>
+      </section>
+    </main>
+
+    <aside class="send" aria-labelledby="send-title">
+      <h3 id="send-title">Send sats</h3>
+      <label class="field"><span>From</span><select id="from"></select></label>
+      <label class="field"><span>To</span><select id="to"></select></label>
+      <button type="button" class="swap" id="swap">Swap from and to</button>
+      <div class="field" style="margin-top:14px">
+        <label for="amount"><span style="font-weight:600;font-size:15px">Amount</span></label>
+        <div class="amount"><input id="amount" type="number" inputmode="numeric" min="1" step="1" value="10000"><em>sats</em></div>
+        <p class="hint" id="amount-usd"></p>
+        <div class="chips" id="chips">
+          <button type="button" data-v="1000">1,000</button>
+          <button type="button" data-v="10000">10,000</button>
+          <button type="button" data-v="100000">100,000</button>
+          <button type="button" data-v="1000000">1,000,000</button>
+        </div>
+      </div>
+      <button class="btn primary" id="send">Send</button>
+      <div class="result" id="result" role="status"></div>
+    </aside>
   </div>
 
-  <div class="stack">
-    <section>
-      <h2>Transfer</h2>
-      <form id="transfer">
-        <select id="from"></select> →
-        <select id="to"></select>
-        <input id="amount" type="number" min="1" step="1" value="10000" style="width:120px"> sats
-      </form>
-      <div class="row" style="margin-top:8px">
-        <input id="key" class="key" title="Idempotency-Key">
-        <button id="newkey" type="button" title="New key">↻ new key</button>
+  <section class="break" aria-labelledby="break-title">
+    <h3 id="break-title">Try to break it</h3>
+    <p>Each test sends many payments at the same moment between the two people picked in Send sats. A ledger that got this wrong would pay twice, let someone go below zero, or lose sats.</p>
+    <div class="tests">
+      <div class="test">
+        <h4>Rush of payments</h4>
+        <p>50 payments of the amount above, all at once, from one person to the other.</p>
+        <button class="btn quiet" data-test="rush">Send 50 at once</button>
+        <div class="out" id="out-rush"></div>
       </div>
-      <div class="row" style="margin-top:10px">
-        <button class="primary" id="send" type="button">Send</button>
-        <button id="send-nokey" type="button">Send without key</button>
+      <div class="test">
+        <h4>Back and forth</h4>
+        <p>50 payments at once, half each way. Done carelessly, two payments wait on each other forever.</p>
+        <button class="btn quiet" data-test="pingpong">Send 50 both ways</button>
+        <div class="out" id="out-pingpong"></div>
       </div>
-      <p class="hint">Press Send twice with the same key: the second answer is 200 and the same transfer, no money moves. Change the amount, keep the key: 422 idempotency_conflict.</p>
-    </section>
+      <div class="test">
+        <h4>Impatient app</h4>
+        <p>The same payment sent 20 times at once, the way a flaky connection retries. It should be paid once.</p>
+        <button class="btn quiet" data-test="storm">Retry 20 times</button>
+        <div class="out" id="out-storm"></div>
+      </div>
+    </div>
+  </section>
 
-    <section>
-      <h2>Stress it</h2>
-      <div class="row">
-        <input id="n" type="number" min="1" max="200" value="50" style="width:70px">
-        <button id="burst" type="button">Fire N concurrent transfers (from → to)</button>
-      </div>
-      <div class="row" style="margin-top:8px">
-        <button id="pingpong" type="button">N concurrent, both directions</button>
-        <button id="storm" type="button">N concurrent retries, same key</button>
-      </div>
-      <p class="hint">All requests go out at once. The row locks mean no user balance goes below 0, and customers always hold exactly what was deposited.</p>
-      <div id="stress" class="result"></div>
-    </section>
-
-    <section>
-      <h2>Responses</h2>
-      <div id="log"></div>
-    </section>
-  </div>
-</main>
+  <details>
+    <summary>Under the hood <span>(every request this page sent to the API)</span></summary>
+    <div id="log"></div>
+  </details>
+</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let accounts = [];
-let price = null;
-let selected = null;
+const COLORS = ["#16213a", "#e8890c", "#3d6fb6", "#187a52", "#8a4fb0", "#c2523d", "#2b8a9c", "#7a6a2f"];
+const fmt = (n) => Number(n).toLocaleString("en-US");
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const newKey = () => "ui-" + crypto.randomUUID();
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const fmt = (n) => n.toLocaleString("en-US");
-const newKey = () => "ui-" + crypto.randomUUID().slice(0, 8);
-$("key").value = newKey();
+let accounts = [];      // as the API returns them
+let price = null;       // USD per BTC
+let selected = null;    // person whose history is open
+let lastSend = null;    // { body, key } of the last successful payment, for "send again"
 
-async function api(method, path, body, key, { quiet = false } = {}) {
+// ---- API -----------------------------------------------------------------
+async function api(method, path, body, key) {
   const headers = {};
   if (body) headers["content-type"] = "application/json";
   if (key) headers["idempotency-key"] = key;
   const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => null);
-  if (!quiet) log(method, path, res.status, json, key);
+  logRequest(method, path, res.status, json, key);
   return { status: res.status, json };
 }
 
-function log(method, path, status, json, key) {
+function logRequest(method, path, status, json, key) {
   const div = document.createElement("div");
-  const cls = "s" + String(status)[0];
-  div.innerHTML = `<span class="${cls}">${status}</span> ${method} ${path}${key ? `  [key ${key}]` : ""}\n`;
+  div.innerHTML = `<b class="s${String(status)[0]}">${status}</b> ${method} ${esc(path)}${key ? `   Idempotency-Key: ${esc(key)}` : ""}\n`;
   div.append(JSON.stringify(json));
-  $("log").prepend(div);
+  const log = $("log");
+  log.prepend(div);
+  while (log.children.length > 150) log.lastChild.remove();
 }
 
-// The external account is not a customer: it stands for the outside world,
-// and its balance is minus everything ever deposited. So the page shows it as
-// a positive "deposited" total, and checks that customers hold exactly that.
-function ledgerCheck() {
-  const ext = accounts.find((a) => a.kind === "external");
-  const deposited = ext ? -ext.balance : 0;
-  const held = accounts.filter((a) => a.kind === "user").reduce((s, a) => s + a.balance, 0);
-  return { deposited, held, ok: deposited === held };
-}
+// ---- Derived views ---------------------------------------------------------
+const outside = () => accounts.find((a) => a.kind === "external");
+const people = () => accounts.filter((a) => a.kind === "user");
+const byId = (id) => accounts.find((a) => a.id === Number(id));
+const colorOf = (id) => COLORS[people().findIndex((p) => p.id === id) % COLORS.length];
+const nameOf = (id) => {
+  const a = byId(id);
+  return !a ? `account ${id}` : a.kind === "external" ? "the outside world" : a.name;
+};
+const usd = (sats) => price == null ? "" :
+  (sats * price / 1e8).toLocaleString("en-US", { style: "currency", currency: "USD" });
 
-async function loadAccounts() {
-  const { json } = await api("GET", "/api/accounts", null, null, { quiet: true });
+// ---- Rendering -------------------------------------------------------------
+async function refresh() {
+  const { json } = await api("GET", "/api/accounts");
+  const before = new Map(accounts.map((a) => [a.id, a.balance]));
   accounts = json.data;
-  const customers = accounts.filter((a) => a.kind === "user");
-  const { deposited, held, ok } = ledgerCheck();
-  const inv = $("invariant");
-  inv.textContent = `deposited ${fmt(deposited)} = held ${fmt(held)} ${ok ? "✓" : "✗"}`;
-  inv.className = "pill " + (ok ? "ok" : "bad");
+  renderSupply();
+  renderPeople(before);
+  renderSelects();
+  if (selected) loadHistory(selected);
+}
 
-  $("accounts").innerHTML = customers.map((a) => `
-    <tr data-id="${a.id}" class="${a.id === selected ? "selected" : ""}">
-      <td>${a.id}</td><td>${escape(a.name)}</td>
-      <td class="num">${fmt(a.balance)}</td>
-      <td class="num">${usd(a.balance)}</td>
-    </tr>`).join("") + `
-    <tr class="total"><td></td><td>total held for customers</td>
-      <td class="num">${fmt(held)}</td><td class="num">${usd(held)}</td></tr>`;
+function renderSupply() {
+  const deposited = outside() ? -outside().balance : 0;
+  const held = people().reduce((s, p) => s + p.balance, 0);
+  $("supply-total").textContent = fmt(deposited);
 
-  const option = (a) => `<option value="${a.id}">${a.id} · ${escape(a.name)}</option>`;
-  const ext = accounts.find((a) => a.kind === "external");
-  const fill = (sel, html) => { const keep = sel.value; sel.innerHTML = html; if (keep) sel.value = keep; };
-  fill($("from"), (ext ? `<option value="${ext.id}">⬇ deposit from outside</option>` : "") + customers.map(option).join(""));
-  fill($("to"), customers.map(option).join(""));
-  if ($("to").value === $("from").value) {
-    const other = customers.find((a) => String(a.id) !== $("from").value);
+  const holders = people().filter((p) => p.balance > 0);
+  $("bar").innerHTML = holders.map((p) => `
+    <span style="flex-grow:${p.balance};background:${colorOf(p.id)}" title="${esc(p.name)}: ${fmt(p.balance)} sats">
+      ${p.balance / Math.max(deposited, 1) > 0.08 ? esc(p.name) : ""}
+    </span>`).join("");
+
+  const ok = deposited === held;
+  const check = $("check");
+  check.className = "check " + (ok ? "ok" : "bad");
+  check.textContent = deposited === 0
+    ? "Nothing deposited yet. Use Add sats on a person to bring some in."
+    : ok ? `✓ People hold exactly ${fmt(held)} sats, the same as was deposited. Nothing created, nothing lost.`
+         : `✗ People hold ${fmt(held)} sats but ${fmt(deposited)} were deposited.`;
+}
+
+function renderPeople(before) {
+  const cards = people().map((p) => `
+    <div class="person" role="button" tabindex="0" data-id="${p.id}" aria-pressed="${p.id === selected}">
+      <div class="name"><span class="dot" style="background:${colorOf(p.id)}"></span>${esc(p.name)}</div>
+      <div class="bal" data-bal="${p.id}">${fmt(p.balance)} <small>sats</small></div>
+      <div class="usd">${usd(p.balance) || "&nbsp;"}</div>
+      <button type="button" class="add" data-add="${p.id}">Add sats</button>
+    </div>`).join("");
+
+  $("people").innerHTML = cards + `
+    <form class="new-person" id="new-person">
+      <label for="new-name">Add a person</label>
+      <div class="row">
+        <input id="new-name" placeholder="Name" maxlength="255" required autocomplete="off">
+        <button class="btn">Add</button>
+      </div>
+    </form>`;
+
+  // Show what changed: a +/− tag and a flash on every card whose balance moved.
+  for (const p of people()) {
+    const old = before.get(p.id);
+    if (old === undefined || old === p.balance) continue;
+    const card = document.querySelector(`.person[data-id="${p.id}"]`);
+    const diff = p.balance - old;
+    card.classList.add(diff > 0 ? "flash-in" : "flash-out");
+    const tag = document.createElement("span");
+    tag.className = "delta " + (diff > 0 ? "in" : "out");
+    tag.textContent = (diff > 0 ? "+" : "−") + fmt(Math.abs(diff));
+    card.append(tag);
+    countUp(card.querySelector(".bal"), old, p.balance);
+  }
+}
+
+function countUp(el, from, to) {
+  if (reduceMotion) return;
+  const start = performance.now(), dur = 600;
+  const step = (t) => {
+    const k = Math.min(1, (t - start) / dur);
+    const v = Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3)));
+    el.innerHTML = `${fmt(v)} <small>sats</small>`;
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function renderSelects() {
+  const opts = people().map((p) => `<option value="${p.id}">${esc(p.name)} (${fmt(p.balance)} sats)</option>`).join("");
+  const ext = outside();
+  const keep = (sel, html) => { const v = sel.value; sel.innerHTML = html; if (v && [...sel.options].some((o) => o.value === v)) sel.value = v; };
+  const firstFill = !$("from").options.length;
+  keep($("from"), (ext ? `<option value="${ext.id}">Outside world (deposit)</option>` : "") + opts);
+  // Start on a payment between people; deposits are one click away via Add sats.
+  if (firstFill && people().length) $("from").value = people()[0].id;
+  keep($("to"), opts);
+  if ($("from").value === $("to").value) {
+    const other = people().find((p) => String(p.id) !== $("from").value);
     if (other) $("to").value = other.id;
   }
-  if (selected) loadEntries(selected);
+  updateUsdHint();
 }
 
-async function loadEntries(id) {
+async function loadHistory(id) {
   selected = id;
-  const a = accounts.find((x) => x.id === id);
-  $("entries-for").textContent = a ? `— ${a.name}` : "";
-  const { json } = await api("GET", `/api/accounts/${id}/entries?limit=200`, null, null, { quiet: true });
-  $("entries").innerHTML = json.data.length ? json.data.map((e) => `
-    <tr><td>${e.id}</td><td>${e.transfer_id}</td>
-    <td class="num ${e.amount < 0 ? "neg" : "pos"}">${e.amount > 0 ? "+" : ""}${fmt(e.amount)}</td>
-    <td>${e.inserted_at.replace("T", " ").replace("Z", "")}</td></tr>`).join("")
-    : `<tr><td colspan="4" class="hint">No entries yet.</td></tr>`;
-  document.querySelectorAll("#accounts tr").forEach((tr) =>
-    tr.classList.toggle("selected", Number(tr.dataset.id) === id));
+  document.querySelectorAll(".person").forEach((c) => c.setAttribute("aria-pressed", String(Number(c.dataset.id) === id)));
+  const p = byId(id);
+  $("history-title").textContent = `${p ? p.name : "Account"}'s history`;
+  const { json } = await api("GET", `/api/accounts/${id}/entries?limit=200`);
+  $("history-list").innerHTML = json.data.length ? json.data.map((e) => {
+    const inbound = e.amount > 0;
+    return `<li>
+      <div><div class="what">${inbound ? "Received" : "Sent"}</div>
+      <div class="when">Payment #${e.transfer_id}, ${when(e.inserted_at)}</div></div>
+      <div class="amt ${inbound ? "in" : "out"}">${inbound ? "+" : "−"}${fmt(Math.abs(e.amount))} sats</div>
+    </li>`;
+  }).join("") : `<li class="empty">No payments yet. Send some sats to ${esc(p.name)} to start.</li>`;
+}
+
+function when(iso) {
+  const d = new Date(iso), s = (Date.now() - d) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  return d.toLocaleString();
 }
 
 async function loadPrice() {
-  const { status, json } = await api("GET", "/api/price", null, null, { quiet: true });
+  const { status, json } = await api("GET", "/api/price");
   if (status === 200) {
     price = Number(json.price);
-    $("price").textContent = `BTC-USD $${price.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+    $("price").innerHTML = `1 BTC = <strong>${price.toLocaleString("en-US", { style: "currency", currency: "USD" })}</strong>`;
   } else {
-    $("price").textContent = `price: ${json?.errors?.detail ?? status}`;
+    $("price").textContent = "Bitcoin price not available yet";
   }
+  updateUsdHint();
 }
 
-const usd = (sats) => price == null ? "–"
-  : (sats * price / 1e8).toLocaleString("en-US", { style: "currency", currency: "USD" });
-const escape = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const transferBody = () => ({ from_id: Number($("from").value), to_id: Number($("to").value), amount: Number($("amount").value) });
+function updateUsdHint() {
+  const n = Number($("amount").value);
+  $("amount-usd").textContent = n > 0 && price ? `About ${usd(n)}` : "";
+}
 
-$("accounts").addEventListener("click", (e) => {
-  const tr = e.target.closest("tr[data-id]");
-  if (tr) loadEntries(Number(tr.dataset.id));
-});
+// ---- Sending ---------------------------------------------------------------
+function explain(status, json, body) {
+  const err = json?.errors;
+  const detail = err?.detail;
+  if (detail === "insufficient_funds") {
+    const from = byId(body.from_id);
+    return `${from.name} only has ${fmt(from.balance)} sats, so ${fmt(body.amount)} can't be sent. Balances never go below zero.`;
+  }
+  if (detail === "same_account") return "Pick two different people.";
+  if (detail === "not_found") return "One of these accounts doesn't exist.";
+  if (detail === "idempotency_conflict") return "That payment reference was already used for a different payment, so this one was refused.";
+  if (err?.amount) return "Enter a whole number of sats, more than zero.";
+  if (err?.name) return "Give the person a name.";
+  return `Something went wrong (status ${status}).`;
+}
 
-$("create").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  await api("POST", "/api/accounts", { name: $("name").value });
-  $("name").value = "";
-  loadAccounts();
-});
+function showResult(kind, html, extra) {
+  const box = $("result");
+  box.className = `result show ${kind}`;
+  box.innerHTML = html;
+  if (extra) box.append(extra);
+}
 
-$("send").addEventListener("click", async () => {
-  await api("POST", "/api/transfers", transferBody(), $("key").value);
-  loadAccounts();
-});
-$("send-nokey").addEventListener("click", async () => {
-  await api("POST", "/api/transfers", transferBody());
-});
-$("newkey").addEventListener("click", () => { $("key").value = newKey(); });
-$("refresh").addEventListener("click", () => { loadAccounts(); loadPrice(); });
+async function send() {
+  const body = { from_id: Number($("from").value), to_id: Number($("to").value), amount: Number($("amount").value) };
+  const key = newKey();
+  $("send").disabled = true;
+  const { status, json } = await api("POST", "/api/transfers", body, key);
+  $("send").disabled = false;
 
-// Fires `n` requests at once and tallies the status codes.
-async function fire(label, n, makeReq) {
-  const buttons = document.querySelectorAll("#burst, #pingpong, #storm");
+  if (status === 201) {
+    lastSend = { body, key };
+    const again = document.createElement("button");
+    again.className = "btn quiet";
+    again.textContent = "Send the same payment again";
+    again.title = "Simulates an app retrying after a timeout";
+    again.onclick = sendAgain;
+    const verb = byId(body.from_id)?.kind === "external" ? `Added ${fmt(body.amount)} sats to ${esc(nameOf(body.to_id))}.`
+      : `Sent ${fmt(body.amount)} sats from ${esc(nameOf(body.from_id))} to ${esc(nameOf(body.to_id))}.`;
+    showResult("good", verb + `<br><span style="opacity:.8">Payment #${json.id}. What if the app retried it?</span><br>`, again);
+  } else {
+    showResult("badr", esc(explain(status, json, body)));
+  }
+  await refresh();
+}
+
+async function sendAgain() {
+  const { body, key } = lastSend;
+  const { status, json } = await api("POST", "/api/transfers", body, key);
+  if (status === 200) {
+    showResult("info", `Recognized as a retry of payment #${json.id}. ${esc(nameOf(body.to_id))} was not paid twice: the same reference always means the same payment.`);
+  } else {
+    showResult("badr", esc(explain(status, json, body)));
+  }
+  await refresh();
+}
+
+// ---- Try to break it -----------------------------------------------------
+async function burst(name, count, makeRequest) {
+  const buttons = document.querySelectorAll("[data-test]");
   buttons.forEach((b) => (b.disabled = true));
-  const before = Object.fromEntries(accounts.map((a) => [a.id, a.balance]));
+  const out = $(`out-${name}`);
+  out.textContent = "Sending…";
   const t0 = performance.now();
-  const results = await Promise.all(Array.from({ length: n }, (_, i) => {
-    const { body, key } = makeReq(i);
-    return api("POST", "/api/transfers", body, key, { quiet: true });
+  const results = await Promise.all(Array.from({ length: count }, (_, i) => {
+    const { body, key } = makeRequest(i);
+    return api("POST", "/api/transfers", body, key);
   }));
   const ms = Math.round(performance.now() - t0);
-  const tally = {};
-  for (const r of results) {
-    const k = r.status + (r.json?.errors ? " " + r.json.errors.detail : "");
-    tally[k] = (tally[k] || 0) + 1;
-  }
-  await loadAccounts();
-  const ids = [Number($("from").value), Number($("to").value)];
-  const lines = ids.map((id) => {
-    const a = accounts.find((x) => x.id === id);
-    return `  ${a.name}: ${fmt(before[id])} → ${fmt(a.balance)}`;
-  });
-  $("stress").textContent = `${label}: ${n} requests in ${ms} ms\n` +
-    Object.entries(tally).map(([k, v]) => `  ${v} × ${k}`).join("\n") +
-    "\nbalances:\n" + lines.join("\n") +
-    `\ndeposited ${fmt(ledgerCheck().deposited)} = held ${fmt(ledgerCheck().held)} ${ledgerCheck().ok ? "✓" : "✗"}`;
-  log("POST", `/api/transfers × ${n}`, results.some((r) => r.status >= 500) ? 500 : 200, tally);
+  await refresh();
   buttons.forEach((b) => (b.disabled = false));
+  return { results, ms, count: (s) => results.filter((r) => r.status === s).length };
 }
 
-const n = () => Math.max(1, Math.min(200, Number($("n").value) || 50));
+const pair = () => ({ from_id: Number($("from").value), to_id: Number($("to").value), amount: Number($("amount").value) });
 
-$("burst").addEventListener("click", () =>
-  fire("one direction", n(), () => ({ body: transferBody(), key: newKey() })));
+function allGood() {
+  const deposited = outside() ? -outside().balance : 0;
+  const held = people().reduce((s, p) => s + p.balance, 0);
+  const negative = people().some((p) => p.balance < 0);
+  return !negative && deposited === held
+    ? "<strong>✓ Nobody below zero, every sat accounted for.</strong>"
+    : "✗ Something is off: check the bar above.";
+}
 
-$("pingpong").addEventListener("click", () => {
-  const b = transferBody();
-  fire("both directions", n(), (i) => ({
-    body: i % 2 ? { ...b, from_id: b.to_id, to_id: b.from_id } : b,
-    key: newKey(),
-  }));
+const tests = {
+  async rush() {
+    const body = pair();
+    const r = await burst("rush", 50, () => ({ body, key: newKey() }));
+    const refused = r.results.filter((x) => x.json?.errors?.detail === "insufficient_funds").length;
+    $("out-rush").innerHTML = `${r.count(201)} went through, ${refused} refused for lack of sats, in ${r.ms} ms. ${allGood()}`;
+  },
+  async pingpong() {
+    const b = pair();
+    const r = await burst("pingpong", 50, (i) => ({
+      body: i % 2 ? { ...b, from_id: b.to_id, to_id: b.from_id } : b, key: newKey(),
+    }));
+    const failed = r.results.filter((x) => x.status >= 500).length;
+    $("out-pingpong").innerHTML = `${r.count(201)} went through, ${50 - r.count(201) - failed} refused for lack of sats, ${failed} stuck, in ${r.ms} ms. ${allGood()}`;
+  },
+  async storm() {
+    const body = pair(), key = newKey();
+    const r = await burst("storm", 20, () => ({ body, key }));
+    const paid = r.count(201);
+    $("out-storm").innerHTML = paid === 1
+      ? `Paid once. The other ${r.count(200)} were recognized as retries, in ${r.ms} ms. ${allGood()}`
+      : paid === 0 ? `Not paid: ${esc(explain(r.results[0].status, r.results[0].json, body))}`
+      : `✗ Paid ${paid} times.`;
+  },
+};
+
+// ---- Events ------------------------------------------------------------------
+$("people").addEventListener("click", (e) => {
+  const add = e.target.closest("[data-add]");
+  if (add) {
+    if (outside()) $("from").value = outside().id;
+    $("to").value = add.dataset.add;
+    $("amount").focus(); $("amount").select();
+    showResult("info", `Adding sats to ${esc(nameOf(add.dataset.add))} from the outside world. Choose an amount and press Send.`);
+    return;
+  }
+  const card = e.target.closest(".person");
+  if (card) loadHistory(Number(card.dataset.id));
 });
-
-$("storm").addEventListener("click", () => {
-  const key = newKey();
-  fire(`retry storm on key ${key}`, n(), () => ({ body: transferBody(), key }));
+$("people").addEventListener("keydown", (e) => {
+  const card = e.target.closest(".person");
+  if (card && e.target === card && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); loadHistory(Number(card.dataset.id)); }
 });
+$("people").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("new-name").value.trim();
+  if (!name) return;
+  const { status, json } = await api("POST", "/api/accounts", { name });
+  if (status === 201) showResult("good", `Added ${esc(json.name)}. Use Add sats on their card to give them some.`);
+  else showResult("badr", esc(explain(status, json, {})));
+  await refresh();
+  $("new-name")?.focus();
+});
+$("send").addEventListener("click", send);
+$("swap").addEventListener("click", () => {
+  const f = $("from").value, t = $("to").value;
+  if (!byId(t) || byId(f)?.kind === "external") return;
+  $("from").value = t; $("to").value = f;
+});
+$("amount").addEventListener("input", updateUsdHint);
+$("chips").addEventListener("click", (e) => {
+  const v = e.target.dataset.v;
+  if (v) { $("amount").value = v; updateUsdHint(); }
+});
+document.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", () => tests[b.dataset.test]()));
 
-loadPrice().then(loadAccounts);
-setInterval(loadPrice, 15000);
+loadPrice().then(refresh);
+setInterval(loadPrice, 30000);
 </script>
 </body>
 </html>
