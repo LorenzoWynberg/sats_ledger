@@ -17,6 +17,10 @@ config :sats_ledger, SatsLedger.PriceServer,
   interval: 30_000,
   req_options: []
 
+# Which process `GET /api/price` reads from. A test points this at its own
+# PriceServer instance with `Application.put_env/3`.
+config :sats_ledger, :price_server, SatsLedger.PriceServer
+
 # Configure the endpoint
 config :sats_ledger, SatsLedgerWeb.Endpoint,
   url: [host: "localhost"],
