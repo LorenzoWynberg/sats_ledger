@@ -1,0 +1,132 @@
+defmodule SatsLedger.LedgerConcurrencyTest do
+  # Every other database test runs inside the SQL sandbox: one connection per
+  # test, wrapped in a transaction that is rolled back at the end. That makes
+  # real concurrency impossible, since every query shares that one connection.
+  #
+  # This test needs transfers racing on separate connections, so it runs
+  # outside the sandbox with Sandbox.unboxed_run/2. Its rows are really
+  # committed, so it deletes them itself in on_exit, and it is async: false so
+  # no sandboxed test is running while they exist.
+  use ExUnit.Case, async: false
+
+  import Ecto.Query
+
+  alias Ecto.Adapters.SQL.Sandbox
+  alias SatsLedger.{Ledger, Repo}
+  alias SatsLedger.Ledger.{Account, Entry, Transfer}
+
+  @transfers 50
+
+  setup do
+    {external, users} =
+      unboxed(fn ->
+        external = Repo.insert!(%Account{name: "external", kind: "external"})
+        users = for name <- ~w(alice bob carol dave), do: create_account!(name)
+        {external, users}
+      end)
+
+    account_ids = [external.id | Enum.map(users, & &1.id)]
+    on_exit(fn -> unboxed(fn -> delete_rows(account_ids) end) end)
+
+    %{external: external, users: users, account_ids: account_ids}
+  end
+
+  test "#{@transfers} concurrent transfers keep the books balanced", %{
+    external: external,
+    users: [alice, bob | _],
+    account_ids: account_ids
+  } do
+    for user <- [alice, bob] do
+      assert {:ok, _} = transfer(external, user, 1_000, "fund-#{user.id}")
+    end
+
+    # Both directions at once, with amounts large enough that many of these
+    # would overdraw the sender if two of them read its balance at once.
+    results =
+      1..@transfers
+      |> Task.async_stream(
+        fn i ->
+          {from, to} = if rem(i, 2) == 0, do: {alice, bob}, else: {bob, alice}
+          transfer(from, to, 100 + rem(i * 37, 500), "race-#{alice.id}-#{i}")
+        end,
+        max_concurrency: @transfers,
+        timeout: :infinity
+      )
+      |> Enum.map(fn {:ok, result} -> result end)
+
+    successes = Enum.count(results, &match?({:ok, _}, &1))
+    assert successes > 0
+    assert Enum.all?(results, &(match?({:ok, _}, &1) or &1 == {:error, :insufficient_funds}))
+
+    unboxed(fn ->
+      entries = from(e in Entry, where: e.account_id in ^account_ids)
+
+      assert Repo.one(select(entries, [e], type(sum(e.amount), :integer))) == 0
+      assert Ledger.balance(alice.id) >= 0
+      assert Ledger.balance(bob.id) >= 0
+      assert Ledger.balance(alice.id) + Ledger.balance(bob.id) == 2_000
+      # Two funding transfers plus every successful race transfer, two entries each.
+      assert Repo.aggregate(entries, :count) == 2 * (2 + successes)
+    end)
+  end
+
+  test "requests racing with one idempotency key create one transfer", %{
+    external: external,
+    users: [alice, bob, carol, dave]
+  } do
+    for user <- [alice, carol] do
+      assert {:ok, _} = transfer(external, user, 1_000, "fund-#{user.id}")
+    end
+
+    # Half the requests use different accounts, so they do not wait on each
+    # other's row locks and only the unique index can stop a second payment.
+    key = "same-key-#{alice.id}"
+
+    results =
+      1..10
+      |> Task.async_stream(
+        fn i ->
+          {from, to} = if rem(i, 2) == 0, do: {alice, bob}, else: {carol, dave}
+          transfer(from, to, 100, key)
+        end,
+        max_concurrency: 10,
+        timeout: :infinity
+      )
+      |> Enum.map(fn {:ok, result} -> result end)
+
+    assert [id] = results |> Enum.map(fn {:ok, transfer} -> transfer.id end) |> Enum.uniq()
+
+    unboxed(fn ->
+      assert Repo.aggregate(from(t in Transfer, where: t.idempotency_key == ^key), :count) == 1
+      assert Repo.aggregate(from(e in Entry, where: e.transfer_id == ^id), :count) == 2
+
+      paid = Ledger.balance(bob.id) + Ledger.balance(dave.id)
+      assert paid == 100
+    end)
+  end
+
+  # Runs fun on a connection of its own, outside the sandbox.
+  defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
+
+  defp transfer(from, to, amount, key) do
+    unboxed(fn -> Ledger.transfer(%{from_id: from.id, to_id: to.id, amount: amount}, key) end)
+  end
+
+  defp create_account!(name) do
+    {:ok, account} = Ledger.create_account(%{name: name})
+    account
+  end
+
+  defp delete_rows(account_ids) do
+    transfers =
+      from t in Transfer,
+        where: t.from_account_id in ^account_ids or t.to_account_id in ^account_ids
+
+    Repo.delete_all(
+      from e in Entry, where: e.transfer_id in subquery(select(transfers, [t], t.id))
+    )
+
+    Repo.delete_all(transfers)
+    Repo.delete_all(from a in Account, where: a.id in ^account_ids)
+  end
+end
