@@ -11,8 +11,6 @@ defmodule SatsLedger.Application do
       SatsLedgerWeb.Telemetry,
       SatsLedger.Repo,
       SatsLedger.PriceServer,
-      {DNSCluster, query: Application.get_env(:sats_ledger, :dns_cluster_query) || :ignore},
-      {Phoenix.PubSub, name: SatsLedger.PubSub},
       # Start to serve requests, typically the last entry
       SatsLedgerWeb.Endpoint
     ]

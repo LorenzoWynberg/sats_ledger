@@ -16,8 +16,6 @@ defmodule SatsLedgerWeb do
   those modules here.
   """
 
-  def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
-
   def router do
     quote do
       use Phoenix.Router, helpers: false
@@ -42,8 +40,7 @@ defmodule SatsLedgerWeb do
     quote do
       use Phoenix.VerifiedRoutes,
         endpoint: SatsLedgerWeb.Endpoint,
-        router: SatsLedgerWeb.Router,
-        statics: SatsLedgerWeb.static_paths()
+        router: SatsLedgerWeb.Router
     end
   end
 

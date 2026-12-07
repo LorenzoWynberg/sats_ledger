@@ -26,8 +26,7 @@ config :sats_ledger, SatsLedgerWeb.Endpoint,
   render_errors: [
     formats: [json: SatsLedgerWeb.ErrorJSON],
     layout: false
-  ],
-  pubsub_server: SatsLedger.PubSub
+  ]
 
 # Configure Elixir's Logger
 config :logger, :default_formatter,
