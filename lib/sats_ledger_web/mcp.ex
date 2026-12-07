@@ -10,6 +10,9 @@ defmodule SatsLedgerWeb.MCP do
   `SatsLedgerWeb.MCPController` carries it over HTTP ("Streamable HTTP"
   transport, answering with plain JSON, never a stream).
 
+  The caller is identified by an account key (see `SatsLedgerWeb.MCPController`),
+  and every tool acts for that account.
+
   The server is stateless: no session is kept between requests, which is all
   a set of tools over a database needs.
   """
@@ -26,22 +29,23 @@ defmodule SatsLedgerWeb.MCP do
   @invalid_params -32602
 
   @doc """
-  Handles one JSON-RPC message. Returns `{:reply, map}` for a request, or
+  Handles one JSON-RPC message for the account `key` belongs to. Returns `{:reply, map}` for a request, or
   `:no_reply` for a notification (such as `notifications/initialized`).
   """
-  @spec handle(map()) :: {:reply, map()} | :no_reply
-  def handle(%{"jsonrpc" => "2.0", "id" => id, "method" => method} = message) do
-    case dispatch(method, Map.get(message, "params", %{})) do
+  @spec handle(map(), SatsLedger.Auth.ApiKey.t()) :: {:reply, map()} | :no_reply
+  def handle(%{"jsonrpc" => "2.0", "id" => id, "method" => method} = message, key) do
+    case dispatch(method, Map.get(message, "params", %{}), key) do
       {:ok, result} -> {:reply, %{jsonrpc: "2.0", id: id, result: result}}
       {:error, code, text} -> {:reply, error(id, code, text)}
     end
   end
 
-  def handle(%{"jsonrpc" => "2.0", "method" => _notification}), do: :no_reply
+  def handle(%{"jsonrpc" => "2.0", "method" => _notification}, _key), do: :no_reply
 
-  def handle(_other), do: {:reply, error(nil, @invalid_request, "Not a JSON-RPC 2.0 message")}
+  def handle(_other, _key),
+    do: {:reply, error(nil, @invalid_request, "Not a JSON-RPC 2.0 message")}
 
-  defp dispatch("initialize", params) do
+  defp dispatch("initialize", params, _key) do
     requested = params["protocolVersion"]
     version = if requested in @protocol_versions, do: requested, else: hd(@protocol_versions)
 
@@ -52,25 +56,27 @@ defmodule SatsLedgerWeb.MCP do
        serverInfo: %{name: "sats_ledger", version: app_version()},
        instructions:
          "A double-entry ledger of sats. Amounts are whole sats (integers). " <>
-           "Every transfer needs an idempotency_key: reuse it only to retry the same transfer."
+           "You act for one account: send moves sats out of it. " <>
+           "Every send needs an idempotency_key: reuse it only to retry the same payment."
      }}
   end
 
-  defp dispatch("ping", _params), do: {:ok, %{}}
+  defp dispatch("ping", _params, _key), do: {:ok, %{}}
 
-  defp dispatch("tools/list", _params), do: {:ok, %{tools: Tools.list()}}
+  defp dispatch("tools/list", _params, _key), do: {:ok, %{tools: Tools.list()}}
 
-  defp dispatch("tools/call", %{"name" => name} = params) do
+  defp dispatch("tools/call", %{"name" => name} = params, key) do
     if Tools.exists?(name) do
-      {:ok, tool_result(Tools.call(name, Map.get(params, "arguments") || %{}))}
+      {:ok, tool_result(Tools.call(name, Map.get(params, "arguments") || %{}, key))}
     else
       {:error, @invalid_params, "Unknown tool: #{name}"}
     end
   end
 
-  defp dispatch("tools/call", _params), do: {:error, @invalid_params, "Missing tool name"}
+  defp dispatch("tools/call", _params, _key), do: {:error, @invalid_params, "Missing tool name"}
 
-  defp dispatch(method, _params), do: {:error, @method_not_found, "Method not found: #{method}"}
+  defp dispatch(method, _params, _key),
+    do: {:error, @method_not_found, "Method not found: #{method}"}
 
   # A tool's own failure (not enough funds, unknown account) is a normal
   # result with isError: true, not a JSON-RPC error: the model reads it and

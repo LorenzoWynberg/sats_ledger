@@ -3,6 +3,24 @@ defmodule SatsLedgerWeb.MCPControllerTest do
 
   import SatsLedger.LedgerFixtures
 
+  alias SatsLedger.Ledger
+
+  # Every test speaks MCP as alice's agent: with a key for alice's account.
+  setup %{conn: conn} do
+    external = external_account_fixture()
+    alice = account_fixture(%{name: "alice"})
+    bob = account_fixture(%{name: "bob"})
+    fund(external, alice, 1_000)
+
+    %{
+      admin: conn,
+      conn: with_key(build_conn(), account_token(alice)),
+      external: external,
+      alice: alice,
+      bob: bob
+    }
+  end
+
   # Sends one JSON-RPC request to /mcp and returns the decoded reply.
   defp rpc(conn, method, params \\ %{}) do
     conn
@@ -13,6 +31,28 @@ defmodule SatsLedgerWeb.MCPControllerTest do
   defp call_tool(conn, name, arguments) do
     %{"result" => result} = rpc(conn, "tools/call", %{name: name, arguments: arguments})
     result
+  end
+
+  describe "access" do
+    test "needs a key", %{alice: alice} do
+      conn = post(build_conn(), ~p"/mcp", %{jsonrpc: "2.0", id: 1, method: "ping"})
+      assert json_response(conn, 401)
+      assert Ledger.balance(alice.id) == 1_000
+    end
+
+    test "refuses an admin key: an agent acts for one account", %{admin: admin} do
+      conn = post(admin, ~p"/mcp", %{jsonrpc: "2.0", id: 1, method: "ping"})
+      assert %{"error" => "MCP needs an account key, not an admin key"} = json_response(conn, 403)
+    end
+
+    test "refuses a browser request from another site", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("origin", "https://evil.example")
+        |> post(~p"/mcp", %{jsonrpc: "2.0", id: 1, method: "ping"})
+
+      assert json_response(conn, 403)
+    end
   end
 
   test "initialize agrees on a protocol version and announces tools", %{conn: conn} do
@@ -26,49 +66,75 @@ defmodule SatsLedgerWeb.MCPControllerTest do
            } = result
   end
 
-  test "tools/list names every tool with an input schema", %{conn: conn} do
+  test "tools/list offers no way to pick the sender", %{conn: conn} do
     %{"result" => %{"tools" => tools}} = rpc(conn, "tools/list")
 
     assert Enum.map(tools, & &1["name"]) ==
-             ~w(list_accounts get_account list_entries get_price create_account transfer)
+             ~w(my_account my_payments list_accounts get_price send)
 
-    assert Enum.all?(tools, &(&1["inputSchema"]["type"] == "object"))
+    send_tool = Enum.find(tools, &(&1["name"] == "send"))
+    refute Map.has_key?(send_tool["inputSchema"]["properties"], "from_id")
   end
 
-  describe "transfer tool" do
-    setup do
-      external = external_account_fixture()
-      alice = account_fixture(%{name: "alice"})
-      bob = account_fixture(%{name: "bob"})
-      fund(external, alice, 1_000)
-      %{external: external, alice: alice, bob: bob}
-    end
+  test "my_account is the key's own account", %{conn: conn, alice: alice} do
+    assert %{"structuredContent" => %{"id" => id, "balance" => 1_000}} =
+             call_tool(conn, "my_account", %{})
 
-    test "moves sats once per key: a retry returns the same transfer", ctx do
-      args = %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 400, idempotency_key: "agent-1"}
+    assert id == alice.id
+  end
 
-      first = call_tool(ctx.conn, "transfer", args)
+  test "list_accounts shows only the caller's balance, and no external account", ctx do
+    %{"structuredContent" => %{"data" => accounts}} = call_tool(ctx.conn, "list_accounts", %{})
+
+    assert accounts == [
+             %{"id" => ctx.alice.id, "name" => "alice", "kind" => "user", "balance" => 1_000},
+             %{"id" => ctx.bob.id, "name" => "bob", "kind" => "user"}
+           ]
+  end
+
+  describe "send" do
+    test "pays from the key's account, once per key: a retry returns the same payment", ctx do
+      args = %{to_id: ctx.bob.id, amount: 400, idempotency_key: "agent-1"}
+
+      first = call_tool(ctx.conn, "send", args)
 
       assert %{"isError" => false, "structuredContent" => %{"id" => id, "replayed" => false}} =
                first
 
-      retry = call_tool(ctx.conn, "transfer", args)
+      assert first["structuredContent"]["from_id"] == ctx.alice.id
+
+      retry = call_tool(ctx.conn, "send", args)
 
       assert %{"isError" => false, "structuredContent" => %{"id" => ^id, "replayed" => true}} =
                retry
 
-      assert %{"structuredContent" => %{"balance" => 600}} =
-               call_tool(ctx.conn, "get_account", %{account_id: ctx.alice.id})
+      assert {Ledger.balance(ctx.alice.id), Ledger.balance(ctx.bob.id)} == {600, 400}
+
+      assert %{"structuredContent" => %{"data" => [%{"id" => ^id} | _]}} =
+               call_tool(ctx.conn, "my_payments", %{})
+    end
+
+    test "ignores a from_id smuggled into the arguments", ctx do
+      bob_conn = with_key(build_conn(), account_token(ctx.bob))
+
+      result =
+        call_tool(bob_conn, "send", %{
+          from_id: ctx.alice.id,
+          to_id: ctx.alice.id,
+          amount: 100,
+          idempotency_key: "smuggle"
+        })
+
+      # Sent from bob (who has nothing), never from alice.
+      assert %{"isError" => true, "structuredContent" => %{"error" => "insufficient_funds"}} =
+               result
+
+      assert Ledger.balance(ctx.alice.id) == 1_000
     end
 
     test "reports a failure as a tool error the model can read", ctx do
       result =
-        call_tool(ctx.conn, "transfer", %{
-          from_id: ctx.alice.id,
-          to_id: ctx.bob.id,
-          amount: 5_000,
-          idempotency_key: "agent-2"
-        })
+        call_tool(ctx.conn, "send", %{to_id: ctx.bob.id, amount: 5_000, idempotency_key: "a-2"})
 
       assert %{"isError" => true, "structuredContent" => %{"error" => "insufficient_funds"}} =
                result
@@ -77,33 +143,10 @@ defmodule SatsLedgerWeb.MCPControllerTest do
       assert text =~ "insufficient_funds"
     end
 
-    test "refuses to send from the external account", ctx do
-      result =
-        call_tool(ctx.conn, "transfer", %{
-          from_id: ctx.external.id,
-          to_id: ctx.bob.id,
-          amount: 1,
-          idempotency_key: "agent-3"
-        })
-
-      assert %{"isError" => true, "structuredContent" => %{"error" => "deposits_not_allowed"}} =
-               result
-
-      assert SatsLedger.Ledger.balance(ctx.bob.id) == 0
-    end
-
     test "requires an idempotency key", ctx do
-      result =
-        call_tool(ctx.conn, "transfer", %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 1})
-
       assert %{"isError" => true, "structuredContent" => %{"error" => "missing_idempotency_key"}} =
-               result
+               call_tool(ctx.conn, "send", %{to_id: ctx.bob.id, amount: 1})
     end
-  end
-
-  test "create_account returns field errors as a tool error", %{conn: conn} do
-    assert %{"isError" => true, "structuredContent" => %{"error" => %{"name" => [_]}}} =
-             call_tool(conn, "create_account", %{})
   end
 
   test "an unknown tool or method is a JSON-RPC error", %{conn: conn} do
@@ -125,15 +168,6 @@ defmodule SatsLedgerWeb.MCPControllerTest do
       |> post(~p"/mcp", Jason.encode!([%{jsonrpc: "2.0", id: 1, method: "ping"}]))
 
     assert %{"error" => %{"code" => -32600}} = json_response(conn, 200)
-  end
-
-  test "a browser request from another site is refused", %{conn: conn} do
-    conn =
-      conn
-      |> put_req_header("origin", "https://evil.example")
-      |> post(~p"/mcp", %{jsonrpc: "2.0", id: 1, method: "ping"})
-
-    assert json_response(conn, 403)
   end
 
   test "GET /mcp is 405: this server opens no stream", %{conn: conn} do

@@ -10,7 +10,8 @@ defmodule SatsLedgerWeb.TransferControllerTest do
     bob = account_fixture(%{name: "bob"})
     fund(external_account_fixture(), alice, 1_000)
 
-    %{conn: put_req_header(conn, "idempotency-key", "key-1"), alice: alice, bob: bob}
+    # `admin` is the admin-key conn without an Idempotency-Key, for tests that set their own.
+    %{conn: put_req_header(conn, "idempotency-key", "key-1"), admin: conn, alice: alice, bob: bob}
   end
 
   describe "GET /api/transfers" do
@@ -65,8 +66,8 @@ defmodule SatsLedgerWeb.TransferControllerTest do
     assert Ledger.balance(bob.id) == 400
   end
 
-  test "requires the Idempotency-Key header", %{alice: alice, bob: bob} do
-    for conn <- [build_conn(), put_req_header(build_conn(), "idempotency-key", "")] do
+  test "requires the Idempotency-Key header", %{admin: admin, alice: alice, bob: bob} do
+    for conn <- [admin, put_req_header(admin, "idempotency-key", "")] do
       conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: 1})
       assert %{"errors" => %{"detail" => "missing_idempotency_key"}} = json_response(conn, 400)
     end
@@ -74,8 +75,12 @@ defmodule SatsLedgerWeb.TransferControllerTest do
     assert Ledger.balance(bob.id) == 0
   end
 
-  test "an Idempotency-Key that is not valid UTF-8 is a 400", %{alice: alice, bob: bob} do
-    conn = put_req_header(build_conn(), "idempotency-key", <<0xFF, 0xFE>>)
+  test "an Idempotency-Key that is not valid UTF-8 is a 400", %{
+    admin: admin,
+    alice: alice,
+    bob: bob
+  } do
+    conn = put_req_header(admin, "idempotency-key", <<0xFF, 0xFE>>)
     conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: 1})
 
     assert %{"errors" => %{"detail" => "invalid_idempotency_key"}} = json_response(conn, 400)

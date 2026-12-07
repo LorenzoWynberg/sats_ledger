@@ -19,6 +19,13 @@ defmodule SatsLedgerWeb.FallbackController do
 
   def call(conn, {:error, :not_found}), do: error(conn, :not_found, :not_found)
 
+  def call(conn, {:error, :not_a_user_account}),
+    do: error(conn, :unprocessable_entity, :not_a_user_account)
+
+  # The key is valid but may not do this (another account's data, or an
+  # admin-only action).
+  def call(conn, {:error, :forbidden}), do: error(conn, :forbidden, :forbidden)
+
   def call(conn, {:error, :missing_idempotency_key}),
     do: error(conn, :bad_request, :missing_idempotency_key)
 

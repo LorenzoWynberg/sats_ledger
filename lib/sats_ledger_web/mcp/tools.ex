@@ -2,26 +2,26 @@ defmodule SatsLedgerWeb.MCP.Tools do
   @moduledoc """
   The ledger operations an AI agent can call over MCP, and what each returns.
 
-  Every tool reuses the same `Ledger` functions and JSON views as the HTTP API,
-  so an agent sees exactly the shapes a REST client does.
+  An agent connects with an account key, so every tool acts for that one
+  account: it sees that account's balance and payments, and `send` moves sats
+  out of it and nowhere else. There is no tool to choose the sender, so an
+  agent cannot spend anyone else's sats, and none that deposits or creates
+  accounts: those need an admin key and stay with the HTTP API.
 
-  Two rules make the ledger safe to hand to an agent:
+  `send` requires an `idempotency_key`. Agents retry (a timeout, a re-planned
+  step), and a retry with the same key returns the original payment instead of
+  paying twice.
 
-    * `transfer` requires an `idempotency_key`. Agents retry (a timeout, a
-      re-planned step), and a retry with the same key returns the original
-      transfer instead of paying twice.
-    * Agents cannot send from the external account. A transfer from it is a
-      deposit that creates sats out of nothing, so it stays with the HTTP API.
+  The results reuse the HTTP API's JSON views, so an agent sees the same
+  shapes a REST client does.
   """
 
   alias SatsLedger.{Ledger, PriceServer}
-  alias SatsLedger.Ledger.Account
-  alias SatsLedgerWeb.{AccountJSON, ChangesetJSON, EntryJSON, PriceJSON, TransferJSON}
+  alias SatsLedger.Auth.ApiKey
+  alias SatsLedgerWeb.{AccountJSON, ChangesetJSON, PriceJSON, TransferJSON}
 
-  @default_entry_limit 50
-  @max_entry_limit 200
-
-  @account_id %{type: "integer", minimum: 1, description: "Account id"}
+  @default_limit 50
+  @max_limit 200
 
   # Each tool: its name, what it is for (the model reads this to decide when to
   # call it), a JSON Schema for its arguments, and hints for the client.
@@ -29,33 +29,26 @@ defmodule SatsLedgerWeb.MCP.Tools do
   # repeat call with the same arguments has no further effect.
   @tools [
     %{
-      name: "list_accounts",
-      description: "List every account with its balance in sats (integers, never floats).",
+      name: "my_account",
+      description: "Your account: its id, name and balance in sats (integers, never floats).",
       inputSchema: %{type: "object", properties: %{}},
       annotations: %{readOnlyHint: true}
     },
     %{
-      name: "get_account",
-      description: "Get one account and its balance in sats.",
+      name: "my_payments",
+      description:
+        "Payments into and out of your account, newest first. from_id and to_id are account ids; see list_accounts for names.",
       inputSchema: %{
         type: "object",
-        properties: %{account_id: @account_id},
-        required: ["account_id"]
+        properties: %{limit: %{type: "integer", minimum: 1, maximum: @max_limit, default: 50}}
       },
       annotations: %{readOnlyHint: true}
     },
     %{
-      name: "list_entries",
+      name: "list_accounts",
       description:
-        "List an account's ledger entries, newest first. Negative amounts left the account, positive arrived.",
-      inputSchema: %{
-        type: "object",
-        properties: %{
-          account_id: @account_id,
-          limit: %{type: "integer", minimum: 1, maximum: @max_entry_limit, default: 50}
-        },
-        required: ["account_id"]
-      },
+        "Everyone you can pay: account ids and names. Only your own account shows a balance.",
+      inputSchema: %{type: "object", properties: %{}},
       annotations: %{readOnlyHint: true}
     },
     %{
@@ -65,33 +58,21 @@ defmodule SatsLedgerWeb.MCP.Tools do
       annotations: %{readOnlyHint: true, openWorldHint: true}
     },
     %{
-      name: "create_account",
-      description: "Create a user account. It starts with a balance of 0 sats.",
-      inputSchema: %{
-        type: "object",
-        properties: %{name: %{type: "string", minLength: 1, maxLength: 255}},
-        required: ["name"]
-      },
-      annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: false}
-    },
-    %{
-      name: "transfer",
+      name: "send",
       description: """
-      Move sats between two user accounts. Fails if the sender lacks the funds.
-      Pick a new idempotency_key for each new payment, and reuse the SAME key
-      when retrying one: a retry then returns the original transfer instead of
-      paying twice. Reusing a key for a different payment is an error.
-      Sending from the external account (deposits) is not available here.
+      Send sats from your account to another account. Fails if you do not have
+      enough. Pick a new idempotency_key for each new payment, and reuse the
+      SAME key when retrying one: a retry then returns the original payment
+      instead of paying twice. Reusing a key for a different payment is an error.
       """,
       inputSchema: %{
         type: "object",
         properties: %{
-          from_id: @account_id,
-          to_id: @account_id,
+          to_id: %{type: "integer", minimum: 1, description: "Account id to pay"},
           amount: %{type: "integer", minimum: 1, description: "Whole sats"},
           idempotency_key: %{type: "string", minLength: 1, maxLength: 255}
         },
-        required: ["from_id", "to_id", "amount", "idempotency_key"]
+        required: ["to_id", "amount", "idempotency_key"]
       },
       annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: true}
     }
@@ -104,29 +85,32 @@ defmodule SatsLedgerWeb.MCP.Tools do
   def exists?(name), do: MapSet.member?(@names, name)
 
   @doc """
-  Runs a tool. Returns `{:ok, data}` or `{:error, reason}`, where `reason` is
-  an atom or a map of field errors. Both are told to the model as a tool
-  result, not as a protocol error, so it can read them and correct itself.
+  Runs a tool for the account `key` belongs to. Returns `{:ok, data}` or
+  `{:error, reason}`, where `reason` is an atom or a map of field errors.
+  Both are told to the model as a tool result, not as a protocol error, so it
+  can read them and correct itself.
   """
-  @spec call(String.t(), map()) :: {:ok, map()} | {:error, atom() | map()}
-  def call("list_accounts", _args) do
-    {:ok, AccountJSON.index(%{accounts: Ledger.list_accounts()})}
+  @spec call(String.t(), map(), ApiKey.t()) :: {:ok, map()} | {:error, atom() | map()}
+  def call("my_account", _args, %ApiKey{account_id: id}) do
+    {:ok, account} = Ledger.get_account(id)
+    {:ok, AccountJSON.show(%{account: account, balance: Ledger.balance(id)})}
   end
 
-  def call("get_account", args) do
-    with {:ok, account} <- Ledger.get_account(args["account_id"]) do
-      {:ok, AccountJSON.show(%{account: account, balance: Ledger.balance(account.id)})}
-    end
+  def call("my_payments", args, %ApiKey{account_id: id}) do
+    transfers = Ledger.list_transfers(account_id: id, limit: limit(args["limit"]))
+    {:ok, TransferJSON.index(%{transfers: transfers})}
   end
 
-  def call("list_entries", args) do
-    with {:ok, account} <- Ledger.get_account(args["account_id"]) do
-      entries = Ledger.list_entries(account.id, limit: entry_limit(args["limit"]))
-      {:ok, EntryJSON.index(%{entries: entries})}
-    end
+  def call("list_accounts", _args, %ApiKey{account_id: id}) do
+    accounts =
+      for {account, balance} <- Ledger.list_accounts(), account.kind == "user" do
+        {account, if(account.id == id, do: balance)}
+      end
+
+    {:ok, AccountJSON.index(%{accounts: accounts})}
   end
 
-  def call("get_price", _args) do
+  def call("get_price", _args, _key) do
     server = Application.get_env(:sats_ledger, :price_server, PriceServer)
 
     with {:ok, latest} <- PriceServer.get(server) do
@@ -134,48 +118,29 @@ defmodule SatsLedgerWeb.MCP.Tools do
     end
   end
 
-  def call("create_account", args) do
-    case Ledger.create_account(%{name: args["name"]}) do
-      {:ok, account} -> {:ok, AccountJSON.show(%{account: account, balance: 0})}
-      {:error, changeset} -> {:error, ChangesetJSON.error(%{changeset: changeset}).errors}
-    end
-  end
+  # The sender is always the key's own account: it is not an argument.
+  def call("send", args, %ApiKey{account_id: id}) do
+    attrs = %{from_id: id, to_id: args["to_id"], amount: args["amount"]}
 
-  def call("transfer", args) do
-    attrs = %{from_id: args["from_id"], to_id: args["to_id"], amount: args["amount"]}
+    with {:ok, key} <- idempotency_key(args["idempotency_key"]) do
+      case Ledger.transfer(attrs, key) do
+        {:ok, transfer} ->
+          {:ok, Map.put(TransferJSON.show(%{transfer: transfer}), :replayed, transfer.replayed)}
 
-    with :ok <- check_not_external(args["from_id"]),
-         {:ok, key} <- idempotency_key(args["idempotency_key"]),
-         {:ok, transfer} <- transfer(attrs, key) do
-      {:ok, Map.put(TransferJSON.show(%{transfer: transfer}), :replayed, transfer.replayed)}
-    end
-  end
+        {:error, %Ecto.Changeset{} = changeset} ->
+          {:error, ChangesetJSON.error(%{changeset: changeset}).errors}
 
-  defp transfer(attrs, key) do
-    case Ledger.transfer(attrs, key) do
-      {:error, %Ecto.Changeset{} = changeset} ->
-        {:error, ChangesetJSON.error(%{changeset: changeset}).errors}
-
-      result ->
-        result
-    end
-  end
-
-  # The kind of an account never changes after it is created, so checking it
-  # before the transfer (outside its transaction and locks) is safe.
-  defp check_not_external(from_id) do
-    case Ledger.get_account(from_id) do
-      {:ok, %Account{kind: "external"}} -> {:error, :deposits_not_allowed}
-      _ -> :ok
+        error ->
+          error
+      end
     end
   end
 
   # Unlike an HTTP header, a string decoded from JSON is always valid UTF-8,
   # so only presence is checked here; the Transfer changeset checks its length.
   defp idempotency_key(key) when is_binary(key) and key != "", do: {:ok, key}
-
   defp idempotency_key(_key), do: {:error, :missing_idempotency_key}
 
-  defp entry_limit(limit) when is_integer(limit) and limit > 0, do: min(limit, @max_entry_limit)
-  defp entry_limit(_limit), do: @default_entry_limit
+  defp limit(limit) when is_integer(limit) and limit > 0, do: min(limit, @max_limit)
+  defp limit(_limit), do: @default_limit
 end

@@ -2,9 +2,14 @@ defmodule SatsLedgerWeb.MCPController do
   @moduledoc """
   MCP over HTTP at `/mcp`: the client POSTs one JSON-RPC message and gets the
   reply as JSON (see `SatsLedgerWeb.MCP`).
+
+  The client sends `Authorization: Bearer <account key>` (checked by the
+  router's `:api_key` pipeline). Admin keys are refused: an agent should hold
+  the keys to one account, never to all of them.
   """
   use SatsLedgerWeb, :controller
 
+  alias SatsLedger.Auth
   alias SatsLedgerWeb.MCP
 
   def create(conn, params) do
@@ -12,13 +17,23 @@ defmodule SatsLedgerWeb.MCPController do
     # array, which this MCP version no longer allows) under "_json".
     message = Map.get(params, "_json", params)
 
-    if allowed_origin?(conn) do
-      case MCP.handle(message) do
-        {:reply, reply} -> json(conn, reply)
-        :no_reply -> send_resp(conn, :accepted, "")
-      end
-    else
-      conn |> put_status(:forbidden) |> json(%{error: "origin not allowed"})
+    key = conn.assigns.api_key
+
+    cond do
+      not allowed_origin?(conn) ->
+        conn |> put_status(:forbidden) |> json(%{error: "origin not allowed"})
+
+      # An agent acts for one account; an admin key would give it every account.
+      Auth.admin?(key) ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "MCP needs an account key, not an admin key"})
+
+      true ->
+        case MCP.handle(message, key) do
+          {:reply, reply} -> json(conn, reply)
+          :no_reply -> send_resp(conn, :accepted, "")
+        end
     end
   end
 

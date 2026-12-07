@@ -1,10 +1,16 @@
 defmodule SatsLedgerWeb.AccountJSON do
   alias SatsLedger.Ledger.Account
 
-  @doc "Every account with its balance, under a `data` key like the entries list."
+  @doc """
+  Every account under a `data` key, like the entries list. An account whose
+  balance the caller may not see comes without a `balance` key.
+  """
   def index(%{accounts: accounts}) do
-    %{data: for({account, balance} <- accounts, do: show(%{account: account, balance: balance}))}
+    %{data: for({account, balance} <- accounts, do: listed(account, balance))}
   end
+
+  defp listed(account, nil), do: Map.delete(show(%{account: account, balance: nil}), :balance)
+  defp listed(account, balance), do: show(%{account: account, balance: balance})
 
   @doc """
   An account with its balance in integer sats. The balance is passed in
