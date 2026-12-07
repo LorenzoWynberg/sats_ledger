@@ -9,10 +9,8 @@ defmodule SatsLedgerWeb.Telemetry do
   @impl true
   def init(_arg) do
     children = [
-      # Telemetry poller will execute the given period measurements
-      # every 10_000ms. Learn more here: https://telemetry-metrics.hexdocs.pm
       {:telemetry_poller, measurements: periodic_measurements(), period: 10_000}
-      # Add reporters as children of your supervision tree.
+      # No reporter is attached. Uncomment this one to print the metrics:
       # {Telemetry.Metrics.ConsoleReporter, metrics: metrics()}
     ]
 
@@ -38,17 +36,6 @@ defmodule SatsLedgerWeb.Telemetry do
       ),
       summary("phoenix.router_dispatch.stop.duration",
         tags: [:route],
-        unit: {:native, :millisecond}
-      ),
-      summary("phoenix.socket_connected.duration",
-        unit: {:native, :millisecond}
-      ),
-      sum("phoenix.socket_drain.count"),
-      summary("phoenix.channel_joined.duration",
-        unit: {:native, :millisecond}
-      ),
-      summary("phoenix.channel_handled_in.duration",
-        tags: [:event],
         unit: {:native, :millisecond}
       ),
 
@@ -91,10 +78,6 @@ defmodule SatsLedgerWeb.Telemetry do
   end
 
   defp periodic_measurements do
-    [
-      # A module, function and arguments to be invoked periodically.
-      # This function must call :telemetry.execute/3 and a metric must be added above.
-      # {SatsLedgerWeb, :count_users, []}
-    ]
+    []
   end
 end
