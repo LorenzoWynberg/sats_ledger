@@ -49,6 +49,27 @@ defmodule SatsLedger.LedgerTest do
       assert Ledger.balance(bob.id) == 1_000
     end
 
+    # A key already used for one request must not be reused for another. Each
+    # test changes one field of the first request; the second call must be
+    # refused without writing anything, so the client cannot mistake it for a
+    # success.
+    test "a reused key with a different amount is a conflict and writes nothing", %{
+      alice: alice,
+      bob: bob
+    } do
+      attrs = %{from_id: alice.id, to_id: bob.id, amount: 100}
+      assert_conflict(attrs, %{attrs | amount: 200})
+    end
+
+    test "a reused key with a different receiver is a conflict and writes nothing", %{
+      alice: alice,
+      bob: bob,
+      external: external
+    } do
+      attrs = %{from_id: alice.id, to_id: bob.id, amount: 100}
+      assert_conflict(attrs, %{attrs | to_id: external.id})
+    end
+
     test "rejects a transfer larger than the sender's balance", %{alice: alice, bob: bob} do
       before = row_counts()
 
@@ -86,6 +107,16 @@ defmodule SatsLedger.LedgerTest do
       assert Ledger.balance(external.id) == -1_050
       assert Repo.one(from e in Entry, select: sum(e.amount)) == Decimal.new(0)
     end
+  end
+
+  # Pays `first` under one key, then sends `second` under the same key.
+  defp assert_conflict(first, second) do
+    assert {:ok, _} = Ledger.transfer(first, "reused")
+    before = row_counts()
+
+    assert {:error, :idempotency_conflict} = Ledger.transfer(second, "reused")
+    assert row_counts() == before
+    assert Ledger.balance(first.from_id) == 1_000 - first.amount
   end
 
   describe "transfer/2 with a bad amount" do

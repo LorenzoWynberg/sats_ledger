@@ -89,6 +89,11 @@ defmodule SatsLedger.LedgerConcurrencyTest do
 
     # Half the requests use different accounts, so they do not wait on each
     # other's row locks and only the unique index can stop a second payment.
+    # Reusing a key for a different request is a conflict, so exactly one
+    # request pays: the rest replay it (same route as the winner) or get
+    # :idempotency_conflict (the other route). Both replay paths run here: a
+    # same-route loser usually finds the key under the lock, an other-route
+    # loser usually loses the race on the unique index.
     key = "same-key-#{alice.id}"
 
     results =
@@ -103,7 +108,16 @@ defmodule SatsLedger.LedgerConcurrencyTest do
       )
       |> Enum.map(fn {:ok, result} -> result end)
 
-    assert [id] = results |> Enum.map(fn {:ok, transfer} -> transfer.id end) |> Enum.uniq()
+    {oks, conflicts} = Enum.split_with(results, &match?({:ok, _}, &1))
+    assert Enum.all?(conflicts, &(&1 == {:error, :idempotency_conflict}))
+
+    # One request created the transfer; every other {:ok, _} is a replay of it.
+    assert [id] = oks |> Enum.map(fn {:ok, transfer} -> transfer.id end) |> Enum.uniq()
+    assert Enum.count(oks, fn {:ok, transfer} -> not transfer.replayed end) == 1
+
+    # The winner's route had 5 requests and the other route 5: the winner's 4
+    # siblings replay it and all 5 of the other route conflict.
+    assert {length(oks), length(conflicts)} == {5, 5}
 
     unboxed(fn ->
       assert Repo.aggregate(from(t in Transfer, where: t.idempotency_key == ^key), :count) == 1

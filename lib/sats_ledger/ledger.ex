@@ -59,12 +59,19 @@ defmodule SatsLedger.Ledger do
   Moves `amount` sats from `from_id` to `to_id`, at most once per
   `idempotency_key`.
 
-  Calling it again with a key that has already been used writes nothing and
-  returns the transfer stored under that key, with `replayed: true`.
+  Calling it again with a key that has already been used writes nothing.
+  If the request is the same one (same sender, receiver and amount) it
+  returns the transfer stored under that key, with `replayed: true`; if it
+  differs it returns `{:error, :idempotency_conflict}`.
   """
   @spec transfer(%{from_id: term(), to_id: term(), amount: term()}, String.t()) ::
           {:ok, Transfer.t()}
-          | {:error, :not_found | :insufficient_funds | :same_account | Ecto.Changeset.t()}
+          | {:error,
+             :not_found
+             | :insufficient_funds
+             | :same_account
+             | :idempotency_conflict
+             | Ecto.Changeset.t()}
   def transfer(attrs, idempotency_key) do
     # :telemetry.span/3 runs the function and emits events around it:
     #   [:sats_ledger, :transfer, :start]     before, with the start metadata
@@ -100,7 +107,7 @@ defmodule SatsLedger.Ledger do
       changeset
       |> transfer_multi(transfer)
       |> Repo.transact()
-      |> handle_result(idempotency_key)
+      |> handle_result(transfer)
     end
   end
 
@@ -159,6 +166,9 @@ defmodule SatsLedger.Ledger do
   # returned instead of running the funds check again (which the first request
   # may have just used up). Retries touching other accounts do not wait on
   # these locks; the unique index catches them (see handle_result/2).
+  #
+  # The stored transfer is handed back as-is; handle_result/2 compares it with
+  # this request (see replay/2) before calling it a replay.
   defp check_replay(repo, idempotency_key) do
     case repo.get_by(Transfer, idempotency_key: idempotency_key) do
       nil -> {:ok, nil}
@@ -177,25 +187,50 @@ defmodule SatsLedger.Ledger do
     if balance >= amount, do: {:ok, balance}, else: {:error, :insufficient_funds}
   end
 
-  defp handle_result({:ok, %{transfer: transfer}}, _key), do: {:ok, transfer}
+  # `incoming` is this request's transfer, validated but not inserted. Both
+  # replay clauses below compare it with the stored transfer through replay/2.
+  defp handle_result({:ok, %{transfer: transfer}}, _incoming), do: {:ok, transfer}
 
-  defp handle_result({:error, :replay, {:replayed, existing}, _}, _key),
-    do: {:ok, %{existing | replayed: true}}
+  # Replay path 1: the key was found under the lock (check_replay/2). This is
+  # the usual retry: same accounts, so it waited for the first request.
+  defp handle_result({:error, :replay, {:replayed, existing}, _}, incoming),
+    do: replay(existing, incoming)
 
-  defp handle_result({:error, :transfer, %Ecto.Changeset{} = changeset, _}, key) do
-    # Two requests with the same key but different accounts do not wait on
-    # each other's locks, so both can pass check_replay/2 and race to insert.
-    # The unique index lets exactly one win; the loser lands here after its
-    # transaction has rolled back (nothing of it was written) and returns the
-    # winner's transfer.
+  defp handle_result({:error, :transfer, %Ecto.Changeset{} = changeset, _}, incoming) do
+    # Replay path 2: two requests with the same key but different accounts do
+    # not wait on each other's locks, so both can pass check_replay/2 and race
+    # to insert. The unique index lets exactly one win; the loser lands here
+    # after its transaction has rolled back (nothing of it was written).
+    #
+    # Different accounts under one key is exactly the mismatch replay/2
+    # rejects, so this path needs the comparison as much as path 1 does:
+    # without it the loser would silently get the winner's transfer back.
     if idempotency_key_taken?(changeset) do
-      {:ok, %{Repo.get_by!(Transfer, idempotency_key: key) | replayed: true}}
+      Transfer
+      |> Repo.get_by!(idempotency_key: incoming.idempotency_key)
+      |> replay(incoming)
     else
       {:error, changeset}
     end
   end
 
-  defp handle_result({:error, _step, reason, _changes}, _key), do: {:error, reason}
+  defp handle_result({:error, _step, reason, _changes}, _incoming), do: {:error, reason}
+
+  # A key may only be reused for the SAME request. The first clause matches
+  # when both transfers have the same sender, receiver and amount: a variable
+  # that appears twice in one pattern (`from`, `to`, `amount` here) must be
+  # bound to equal values on both sides, or the clause does not match. Then
+  # this is a client retry, and the stored transfer is returned. Anything else
+  # is a different request under a key already used: answering with the
+  # stored transfer would tell the client its new request succeeded when
+  # nothing was paid, so it is a conflict instead.
+  defp replay(
+         %Transfer{from_account_id: from, to_account_id: to, amount: amount} = existing,
+         %Transfer{from_account_id: from, to_account_id: to, amount: amount}
+       ),
+       do: {:ok, %{existing | replayed: true}}
+
+  defp replay(_existing, _incoming), do: {:error, :idempotency_conflict}
 
   defp idempotency_key_taken?(changeset) do
     Enum.any?(changeset.errors, fn {field, {_msg, opts}} ->
