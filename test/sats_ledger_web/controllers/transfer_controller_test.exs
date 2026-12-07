@@ -1,0 +1,67 @@
+defmodule SatsLedgerWeb.TransferControllerTest do
+  use SatsLedgerWeb.ConnCase, async: true
+
+  import SatsLedger.LedgerFixtures
+
+  alias SatsLedger.Ledger
+
+  setup %{conn: conn} do
+    alice = account_fixture(%{name: "alice"})
+    bob = account_fixture(%{name: "bob"})
+    fund(external_account_fixture(), alice, 1_000)
+
+    %{conn: put_req_header(conn, "idempotency-key", "key-1"), alice: alice, bob: bob}
+  end
+
+  test "creates a transfer with 201", %{conn: conn, alice: alice, bob: bob} do
+    conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: 400})
+
+    assert %{"id" => _, "from_id" => from_id, "to_id" => to_id, "amount" => 400} =
+             json_response(conn, 201)
+
+    assert {from_id, to_id} == {alice.id, bob.id}
+  end
+
+  test "a retried Idempotency-Key returns the same transfer with 200 and pays once", %{
+    conn: conn,
+    alice: alice,
+    bob: bob
+  } do
+    body = %{from_id: alice.id, to_id: bob.id, amount: 400}
+    %{"id" => id} = conn |> post(~p"/api/transfers", body) |> json_response(201)
+
+    assert %{"id" => ^id} = conn |> post(~p"/api/transfers", body) |> json_response(200)
+    assert Ledger.balance(bob.id) == 400
+  end
+
+  test "requires the Idempotency-Key header", %{alice: alice, bob: bob} do
+    for conn <- [build_conn(), put_req_header(build_conn(), "idempotency-key", "")] do
+      conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: 1})
+      assert %{"errors" => %{"detail" => _}} = json_response(conn, 400)
+    end
+
+    assert Ledger.balance(bob.id) == 0
+  end
+
+  test "maps ledger errors to statuses", %{conn: conn, alice: alice, bob: bob} do
+    cases = [
+      {%{from_id: alice.id, to_id: bob.id, amount: 5_000}, 422, "insufficient_funds"},
+      {%{from_id: alice.id, to_id: alice.id, amount: 1}, 422, "same_account"},
+      {%{from_id: alice.id, to_id: 0, amount: 1}, 404, "not_found"}
+    ]
+
+    for {body, status, detail} <- cases do
+      response = conn |> post(~p"/api/transfers", body) |> json_response(status)
+      assert response == %{"errors" => %{"detail" => detail}}
+    end
+  end
+
+  test "returns 422 with field errors for an invalid amount", %{
+    conn: conn,
+    alice: alice,
+    bob: bob
+  } do
+    conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: -1})
+    assert %{"errors" => %{"amount" => [_]}} = json_response(conn, 422)
+  end
+end

@@ -8,3 +8,4 @@
         assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
 
   - To make sure a process has handled earlier messages before the next call, use `_ = :sys.get_state(pid)`.
+- Database tests run inside the SQL sandbox (`SatsLedger.DataCase`, `SatsLedgerWeb.ConnCase`): one connection per test, rolled back at the end. A test that needs real concurrency between connections (row locks, unique-index races) cannot run there: make it `async: false`, run each process's queries in `Ecto.Adapters.SQL.Sandbox.unboxed_run/2`, and delete the rows it committed in `on_exit`. `test/sats_ledger/ledger_concurrency_test.exs` is the example.
