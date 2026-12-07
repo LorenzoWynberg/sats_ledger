@@ -33,21 +33,25 @@ defmodule SatsLedger.LedgerConcurrencyTest do
 
   test "#{@transfers} concurrent transfers keep the books balanced", %{
     external: external,
-    users: [alice, bob | _],
+    users: [alice, bob, carol | _] = users,
     account_ids: account_ids
   } do
     for user <- [alice, bob] do
       assert {:ok, _} = transfer(external, user, 1_000, "fund-#{user.id}")
     end
 
-    # Both directions at once, with amounts large enough that many of these
-    # would overdraw the sender if two of them read its balance at once.
+    # Alice and Bob pay each other in both directions at once, and both also
+    # pay Carol, who never pays back. Together they ask to send far more than
+    # the 2_000 sats they hold, so without the row locks two transfers would
+    # read the same balance, both pass the funds check, and overdraw.
+    routes = [{alice, bob}, {bob, alice}, {alice, carol}, {bob, carol}]
+
     results =
       1..@transfers
       |> Task.async_stream(
         fn i ->
-          {from, to} = if rem(i, 2) == 0, do: {alice, bob}, else: {bob, alice}
-          transfer(from, to, 100 + rem(i * 37, 500), "race-#{alice.id}-#{i}")
+          {from, to} = Enum.at(routes, rem(i, length(routes)))
+          transfer(from, to, 200 + rem(i * 37, 400), "race-#{alice.id}-#{i}")
         end,
         max_concurrency: @transfers,
         timeout: :infinity
@@ -62,9 +66,12 @@ defmodule SatsLedger.LedgerConcurrencyTest do
       entries = from(e in Entry, where: e.account_id in ^account_ids)
 
       assert Repo.one(select(entries, [e], type(sum(e.amount), :integer))) == 0
-      assert Ledger.balance(alice.id) >= 0
-      assert Ledger.balance(bob.id) >= 0
-      assert Ledger.balance(alice.id) + Ledger.balance(bob.id) == 2_000
+
+      for user <- users do
+        balance = Ledger.balance(user.id)
+        assert balance >= 0, "#{user.name} is overdrawn: balance #{balance}"
+      end
+
       # Two funding transfers plus every successful race transfer, two entries each.
       assert Repo.aggregate(entries, :count) == 2 * (2 + successes)
     end)
