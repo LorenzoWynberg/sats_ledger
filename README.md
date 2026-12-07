@@ -24,7 +24,12 @@ the sender to bring sats into the ledger. It can only be created by the seeds:
 that is allowed to go negative.
 
 `mix test` runs the tests (it creates and migrates the test database itself).
-`mix precommit` is the full check: compile with warnings as errors, format, test.
+`mix precommit` is the full check: compile with warnings as errors, unlock
+unused deps (`deps.unlock --unused`), format, test.
+`mix test test/sats_ledger/ledger_concurrency_test.exs` runs the concurrency
+test: it fires transfers from separate database connections at the same time
+and shows that the account locks keep every balance correct and never let a
+user account go negative.
 
 ## How the ledger works
 
@@ -120,7 +125,9 @@ HTTP/1.1 200 OK
 
 ### Transfer: `POST /api/transfers`
 
-Body: `from_id`, `to_id` and `amount` (a positive integer of sats). Header:
+Body: `from_id`, `to_id` and `amount` (a positive integer of sats, at most
+`2_100_000_000_000_000`, the 21 million BTC supply, so a sum of entries can never
+overflow the database's bigint). Header:
 `Idempotency-Key`, any non-empty string up to 255 characters. Use a new one for
 each new payment.
 
@@ -177,13 +184,17 @@ Behind this route is `SatsLedger.PriceServer`, a process that fetches the price
 on start-up and then every 30 seconds, and keeps the last good value. A failed
 fetch is logged and the old price is kept. Until the first fetch succeeds (for
 example, right after boot, or when Coinbase is unreachable), the route answers
-503 `not_ready`.
+503 `not_ready`, and the server retries every 2 seconds instead of waiting the
+full 30. A fetch gives up connecting after 2 seconds and waiting for the response
+after 3, both under the 5 second `GenServer.call` limit, so a hung Coinbase
+cannot turn the route into a 500. The same 503 is returned for the moment a
+crashed server is being restarted.
 
 Settings, in `config/config.exs`:
 
-- `config :sats_ledger, SatsLedger.PriceServer, interval: 30_000` is the
-  milliseconds between fetches, and `req_options: []` is merged into every
-  `Req` request (the tests use it to stub HTTP).
+- `config :sats_ledger, SatsLedger.PriceServer, req_options: []` is merged into
+  every `Req` request (the tests use it to stub HTTP). The milliseconds between
+  fetches default to 30_000 in `PriceServer`; an `interval:` key here overrides it.
 - `config :sats_ledger, :price_server, SatsLedger.PriceServer` is the process
   the route reads from. Tests point it at their own instance.
 
@@ -258,4 +269,6 @@ fetch a price, then works again. (The pids you see will differ.)
 events (`:telemetry.span/3`). The `:stop` event carries `result` (`:ok`, an
 error atom such as `:insufficient_funds`, or `:invalid` for a validation
 failure) and, for successes, `replayed`. A summary and counter for these are
-defined in `lib/sats_ledger_web/telemetry.ex`.
+defined in `lib/sats_ledger_web/telemetry.ex`. No reporter is attached, so
+nothing prints them by default: uncomment `Telemetry.Metrics.ConsoleReporter`
+in that file to print the metrics to the console.

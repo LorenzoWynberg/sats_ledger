@@ -21,6 +21,6 @@ Rules for every change in this repository. Topic rules live in `.agents/rules/`;
 | Topic | Chapter |
 |---|---|
 | Writing Elixir — data access, rebinding, modules, naming, OTP names, concurrency | [.agents/rules/elixir.md](.agents/rules/elixir.md) |
-| Tests — process lifecycle and synchronisation | [.agents/rules/testing.md](.agents/rules/testing.md) |
+| Tests — process lifecycle, synchronisation, database sandbox | [.agents/rules/testing.md](.agents/rules/testing.md) |
 | Phoenix routes and controllers | [.agents/rules/phoenix.md](.agents/rules/phoenix.md) |
 | Ecto schemas, changesets, queries and migrations | [.agents/rules/ecto.md](.agents/rules/ecto.md) |

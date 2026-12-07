@@ -1,7 +1,8 @@
 defmodule SatsLedger.LedgerConcurrencyTest do
   # Every other database test runs inside the SQL sandbox: one connection per
   # test, wrapped in a transaction that is rolled back at the end. That makes
-  # real concurrency impossible, since every query shares that one connection.
+  # real concurrency impossible: in shared mode every process's queries use
+  # that one connection, and otherwise a spawned process has none.
   #
   # This test needs transfers racing on separate connections, so it runs
   # outside the sandbox with Sandbox.unboxed_run/2. Its rows are really
