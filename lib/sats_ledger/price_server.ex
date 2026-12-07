@@ -105,8 +105,8 @@ defmodule SatsLedger.PriceServer do
     end
   rescue
     # Also treat a raise from the HTTP stack as a failed poll. In tests, the
-    # app-started instance has no Req.Test stub and lands here: it logs a
-    # warning and stays :not_ready instead of dying.
+    # app-started instance has no Req.Test stub and lands here: it logs the
+    # error with its stacktrace and stays :not_ready instead of dying.
     exception ->
       Logger.error(Exception.format(:error, exception, __STACKTRACE__))
       {:error, exception}
@@ -119,11 +119,11 @@ defmodule SatsLedger.PriceServer do
   defp req_options do
     # `retry: false` keeps a failing poll to one attempt; the next poll is the retry.
     # `connect_options: [timeout: ...]` bounds opening the connection and
-    # `receive_timeout` bounds waiting for the response; each stays under
-    # GenServer.call's 5s default, so a hung Coinbase cannot make `get/0`
-    # callers time out while a poll runs.
+    # `receive_timeout` bounds waiting for the response. Together they take at
+    # most 2_000 + 2_500 = 4_500 ms, under GenServer.call's 5s default, so a
+    # hung Coinbase cannot make `get/0` callers time out while a poll runs.
     Keyword.merge(
-      [retry: false, connect_options: [timeout: 2_000], receive_timeout: 3_000],
+      [retry: false, connect_options: [timeout: 2_000], receive_timeout: 2_500],
       config(:req_options, [])
     )
   end

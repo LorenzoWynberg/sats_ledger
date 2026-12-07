@@ -186,7 +186,7 @@ fetch is logged and the old price is kept. Until the first fetch succeeds (for
 example, right after boot, or when Coinbase is unreachable), the route answers
 503 `not_ready`, and the server retries every 2 seconds instead of waiting the
 full 30. A fetch gives up connecting after 2 seconds and waiting for the response
-after 3, both under the 5 second `GenServer.call` limit, so a hung Coinbase
+after 2.5 (4.5 in all), under the 5 second `GenServer.call` limit, so a hung Coinbase
 cannot turn the route into a 500. The same 503 is returned for the moment a
 crashed server is being restarted.
 
