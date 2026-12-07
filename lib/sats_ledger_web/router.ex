@@ -7,5 +7,10 @@ defmodule SatsLedgerWeb.Router do
 
   scope "/api", SatsLedgerWeb do
     pipe_through :api
+
+    resources "/accounts", AccountController, only: [:create, :show]
+    get "/accounts/:id/entries", EntryController, :index
+    get "/price", PriceController, :show
+    post "/transfers", TransferController, :create
   end
 end

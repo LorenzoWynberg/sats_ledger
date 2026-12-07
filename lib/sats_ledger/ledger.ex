@@ -1,0 +1,264 @@
+defmodule SatsLedger.Ledger do
+  @moduledoc """
+  A double-entry ledger of sats.
+
+  Accounts never store a balance. Every transfer writes two entries, `-amount`
+  on the sender and `+amount` on the receiver, and an account's balance is the
+  sum of its entries. Because nothing is stored twice, a balance can never
+  disagree with the history that produced it, and all entries sum to 0.
+  """
+  import Ecto.Query
+
+  alias Ecto.Multi
+  alias SatsLedger.Repo
+  alias SatsLedger.Ledger.{Account, Entry, Transfer}
+
+  # Ids are Postgres bigints; a larger integer cannot even be sent in a query.
+  # Transfer owns the bound so both modules agree on it.
+  @max_id Transfer.max_id()
+
+  @doc """
+  Creates a user account. See `Account.changeset/2` for why `kind` cannot be
+  chosen here.
+  """
+  @spec create_account(map()) :: {:ok, Account.t()} | {:error, Ecto.Changeset.t()}
+  def create_account(attrs) do
+    %Account{}
+    |> Account.changeset(attrs)
+    |> Repo.insert()
+  end
+
+  @doc """
+  Fetches an account by id. An id that is not a positive bigint (such as
+  `"abc"` from a URL, or `nil`) is simply not found.
+  """
+  @spec get_account(term()) :: {:ok, Account.t()} | {:error, :not_found}
+  def get_account(id) do
+    with {:ok, id} when is_integer(id) and id in 1..@max_id <- Ecto.Type.cast(:id, id),
+         %Account{} = account <- Repo.get(Account, id) do
+      {:ok, account}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  The account's balance in sats: the sum of its entries, 0 when it has none.
+  """
+  @spec balance(integer()) :: integer()
+  def balance(account_id), do: Repo.one(balance_query(account_id))
+
+  @doc """
+  The account's entries, newest first. `opts` takes `:limit` (a positive
+  integer; no limit when omitted).
+
+  `inserted_at` only has one-second precision, so entries written in the same
+  second tie; `id` (which always grows) breaks the tie, keeping the order stable.
+  """
+  @spec list_entries(integer(), keyword()) :: [Entry.t()]
+  def list_entries(account_id, opts \\ []) do
+    query =
+      from e in Entry,
+        where: e.account_id == ^account_id,
+        order_by: [desc: e.inserted_at, desc: e.id]
+
+    query =
+      case Keyword.get(opts, :limit) do
+        nil -> query
+        limit -> limit(query, ^limit)
+      end
+
+    Repo.all(query)
+  end
+
+  @doc """
+  Moves `amount` sats from `from_id` to `to_id`, at most once per
+  `idempotency_key`.
+
+  Calling it again with a key that has already been used writes nothing.
+  If the request is the same one (same sender, receiver and amount) it
+  returns the transfer stored under that key, with `replayed: true`; if it
+  differs it returns `{:error, :idempotency_conflict}`.
+  """
+  @spec transfer(%{from_id: term(), to_id: term(), amount: term()}, String.t()) ::
+          {:ok, Transfer.t()}
+          | {:error,
+             :not_found
+             | :insufficient_funds
+             | :same_account
+             | :idempotency_conflict
+             | Ecto.Changeset.t()}
+  def transfer(attrs, idempotency_key) do
+    # :telemetry.span/3 runs the function and emits events around it:
+    #   [:sats_ledger, :transfer, :start]     before, with the start metadata
+    #   [:sats_ledger, :transfer, :stop]      after, with `duration` and the
+    #                                         stop metadata the function returns
+    #   [:sats_ledger, :transfer, :exception] instead of :stop if it raises
+    # The function returns `{result, stop_metadata}`; `result` is passed back
+    # to our caller unchanged.
+    :telemetry.span([:sats_ledger, :transfer], %{amount: attrs[:amount]}, fn ->
+      result = do_transfer(attrs, idempotency_key)
+      {result, stop_metadata(result)}
+    end)
+  end
+
+  # Metadata for the :stop event. Every outcome maps to an atom (a changeset
+  # becomes :invalid) so a metric tagged by `result` has few distinct values.
+  defp stop_metadata({:ok, %Transfer{replayed: replayed}}),
+    do: %{result: :ok, replayed: replayed}
+
+  defp stop_metadata({:error, %Ecto.Changeset{}}), do: %{result: :invalid}
+  defp stop_metadata({:error, reason}) when is_atom(reason), do: %{result: reason}
+
+  defp do_transfer(attrs, idempotency_key) do
+    changeset =
+      Transfer.changeset(%Transfer{idempotency_key: idempotency_key}, %{
+        from_account_id: attrs[:from_id],
+        to_account_id: attrs[:to_id],
+        amount: attrs[:amount]
+      })
+
+    with {:ok, transfer} <- Ecto.Changeset.apply_action(changeset, :insert),
+         :ok <- check_different_accounts(transfer) do
+      changeset
+      |> transfer_multi(transfer)
+      |> Repo.transact()
+      |> handle_result(transfer)
+    end
+  end
+
+  defp check_different_accounts(%Transfer{from_account_id: id, to_account_id: id}),
+    do: {:error, :same_account}
+
+  defp check_different_accounts(_transfer), do: :ok
+
+  # The whole transfer is one database transaction: if any step returns an
+  # error, everything before it is rolled back and nothing is written.
+  defp transfer_multi(changeset, transfer) do
+    %Transfer{from_account_id: from_id, to_account_id: to_id, amount: amount} = transfer
+
+    Multi.new()
+    |> Multi.run(:accounts, fn repo, _ -> lock_accounts(repo, from_id, to_id) end)
+    |> Multi.run(:replay, fn repo, _ -> check_replay(repo, transfer.idempotency_key) end)
+    |> Multi.run(:funds, fn repo, %{accounts: accounts} ->
+      check_funds(repo, Map.fetch!(accounts, from_id), amount)
+    end)
+    |> Multi.insert(:transfer, changeset)
+    |> Multi.insert(:debit, fn %{transfer: t} ->
+      %Entry{account_id: t.from_account_id, transfer_id: t.id, amount: -t.amount}
+    end)
+    |> Multi.insert(:credit, fn %{transfer: t} ->
+      %Entry{account_id: t.to_account_id, transfer_id: t.id, amount: t.amount}
+    end)
+  end
+
+  # Locks both accounts' rows until the transaction ends, so no other transfer
+  # touching either account can run its own funds check or write entries
+  # meanwhile. (Plain reads such as balance/1 take no lock and are not blocked.)
+  #
+  # Both rows are locked in ONE query, ordered by id. If two transfers between
+  # the same accounts ran in opposite directions and each locked its own
+  # sender first, each would hold one lock and wait forever for the other's
+  # (a deadlock). Taking the locks in id order means both always ask for the
+  # lower id first, so one simply waits for the other to finish.
+  defp lock_accounts(repo, from_id, to_id) do
+    accounts =
+      repo.all(
+        from a in Account,
+          where: a.id in ^[from_id, to_id],
+          order_by: a.id,
+          lock: "FOR UPDATE"
+      )
+
+    case accounts do
+      [_, _] -> {:ok, Map.new(accounts, &{&1.id, &1})}
+      _ -> {:error, :not_found}
+    end
+  end
+
+  # A retry for the same accounts that arrives while the first request is
+  # still running blocks on the locks above. Once it gets them the first
+  # request has committed, so the transfer it stored is visible here and is
+  # returned instead of running the funds check again (which the first request
+  # may have just used up). Retries touching other accounts do not wait on
+  # these locks; the unique index catches them (see handle_result/2).
+  #
+  # The stored transfer is handed back as-is; handle_result/2 compares it with
+  # this request (see replay/2) before calling it a replay.
+  defp check_replay(repo, idempotency_key) do
+    case repo.get_by(Transfer, idempotency_key: idempotency_key) do
+      nil -> {:ok, nil}
+      existing -> {:error, {:replayed, existing}}
+    end
+  end
+
+  # The external account is the outside world and may go negative; a user
+  # account may not. This runs after the lock, so no concurrent transfer can
+  # spend the same sats between this check and the insert.
+  defp check_funds(_repo, %Account{kind: "external"}, _amount), do: {:ok, :external}
+
+  defp check_funds(repo, %Account{id: id}, amount) do
+    balance = repo.one(balance_query(id))
+
+    if balance >= amount, do: {:ok, balance}, else: {:error, :insufficient_funds}
+  end
+
+  # `incoming` is this request's transfer, validated but not inserted. Both
+  # replay clauses below compare it with the stored transfer through replay/2.
+  defp handle_result({:ok, %{transfer: transfer}}, _incoming), do: {:ok, transfer}
+
+  # Replay path 1: the key was found under the lock (check_replay/2). This is
+  # the usual retry: same accounts, so it waited for the first request.
+  defp handle_result({:error, :replay, {:replayed, existing}, _}, incoming),
+    do: replay(existing, incoming)
+
+  defp handle_result({:error, :transfer, %Ecto.Changeset{} = changeset, _}, incoming) do
+    # Replay path 2: two requests with the same key but different accounts do
+    # not wait on each other's locks, so both can pass check_replay/2 and race
+    # to insert. The unique index lets exactly one win; the loser lands here
+    # after its transaction has rolled back (nothing of it was written).
+    #
+    # Different accounts under one key is exactly the mismatch replay/2
+    # rejects, so this path needs the comparison as much as path 1 does:
+    # without it the loser would silently get the winner's transfer back.
+    if idempotency_key_taken?(changeset) do
+      Transfer
+      |> Repo.get_by!(idempotency_key: incoming.idempotency_key)
+      |> replay(incoming)
+    else
+      {:error, changeset}
+    end
+  end
+
+  defp handle_result({:error, _step, reason, _changes}, _incoming), do: {:error, reason}
+
+  # A key may only be reused for the SAME request. The first clause matches
+  # when both transfers have the same sender, receiver and amount: a variable
+  # that appears twice in one pattern (`from`, `to`, `amount` here) must be
+  # bound to equal values on both sides, or the clause does not match. Then
+  # this is a client retry, and the stored transfer is returned. Anything else
+  # is a different request under a key already used: answering with the
+  # stored transfer would tell the client its new request succeeded when
+  # nothing was paid, so it is a conflict instead.
+  defp replay(
+         %Transfer{from_account_id: from, to_account_id: to, amount: amount} = existing,
+         %Transfer{from_account_id: from, to_account_id: to, amount: amount}
+       ),
+       do: {:ok, %{existing | replayed: true}}
+
+  defp replay(_existing, _incoming), do: {:error, :idempotency_conflict}
+
+  defp idempotency_key_taken?(changeset) do
+    Enum.any?(changeset.errors, fn {field, {_msg, opts}} ->
+      field == :idempotency_key and opts[:constraint] == :unique
+    end)
+  end
+
+  defp balance_query(account_id) do
+    # SUM over a bigint column comes back from Postgres as numeric (a Decimal
+    # in Elixir); type/2 casts it back to an integer in the query itself.
+    from e in Entry,
+      where: e.account_id == ^account_id,
+      select: type(coalesce(sum(e.amount), 0), :integer)
+  end
+end
