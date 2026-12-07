@@ -19,6 +19,28 @@ defmodule SatsLedgerWeb.AccountControllerTest do
     end
   end
 
+  describe "GET /api/accounts" do
+    test "lists every account with its balance, including ones with no entries", %{conn: conn} do
+      external = external_account_fixture()
+      alice = account_fixture(%{name: "alice"})
+      bob = account_fixture(%{name: "bob"})
+      fund(external, alice, 500)
+
+      assert %{"data" => data} = json_response(get(conn, ~p"/api/accounts"), 200)
+
+      assert data == [
+               %{
+                 "id" => external.id,
+                 "name" => "external",
+                 "kind" => "external",
+                 "balance" => -500
+               },
+               %{"id" => alice.id, "name" => "alice", "kind" => "user", "balance" => 500},
+               %{"id" => bob.id, "name" => "bob", "kind" => "user", "balance" => 0}
+             ]
+    end
+  end
+
   describe "GET /api/accounts/:id" do
     test "returns the account with its balance as integer sats", %{conn: conn} do
       account = account_fixture(%{name: "alice"})

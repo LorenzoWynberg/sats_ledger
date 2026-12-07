@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sats_ledger playground</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262b36; --text: #e6e8ee; --muted: #8b93a7;
+    --accent: #f7931a; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; }
+  header h1 span { color: var(--accent); }
+  .pill { font-family: var(--mono); font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); }
+  .pill.ok { color: var(--ok); border-color: #23462c; }
+  .pill.bad { color: var(--bad); border-color: #5a2522; }
+  .spacer { flex: 1; }
+  main { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; padding: 16px 24px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  section h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  td.num, th.num { text-align: right; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #1d212a; }
+  tr.selected { background: #232837 !important; }
+  .neg { color: var(--bad); } .pos { color: var(--ok); }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #2a2f3b; color: var(--muted); }
+  .tag.external { background: #3a2a12; color: var(--accent); }
+  form, .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input, select, button { font: inherit; color: var(--text); background: #0f1218; border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; }
+  input { min-width: 0; }
+  input.key { font-family: var(--mono); font-size: 12px; width: 190px; }
+  button { cursor: pointer; background: #222838; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .stack > * + * { margin-top: 16px; }
+  #log { font-family: var(--mono); font-size: 12px; max-height: 340px; overflow: auto; }
+  #log div { padding: 4px 0; border-bottom: 1px dashed var(--line); white-space: pre-wrap; word-break: break-all; }
+  .s2 { color: var(--ok); } .s4 { color: var(--warn); } .s5 { color: var(--bad); }
+  .result { font-family: var(--mono); font-size: 12px; margin-top: 10px; white-space: pre-wrap; }
+  .full { grid-column: 1 / -1; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1><span>₿</span> sats_ledger playground</h1>
+  <span id="price" class="pill">BTC-USD …</span>
+  <span id="invariant" class="pill">Σ balances …</span>
+  <div class="spacer"></div>
+  <button id="refresh">Refresh</button>
+</header>
+
+<main>
+  <div class="stack">
+    <section>
+      <h2>Accounts</h2>
+      <table>
+        <thead><tr><th>id</th><th>name</th><th>kind</th><th class="num">balance (sats)</th><th class="num">≈ USD</th></tr></thead>
+        <tbody id="accounts"></tbody>
+      </table>
+      <form id="create" style="margin-top:12px">
+        <input id="name" placeholder="new account name" required maxlength="255">
+        <button class="primary">Create account</button>
+      </form>
+      <p class="hint">Click a row to see its entries. Account 1 is the external account: the outside world, the only one allowed to go negative. Send from it to deposit.</p>
+    </section>
+
+    <section>
+      <h2>Entries <span id="entries-for"></span></h2>
+      <table>
+        <thead><tr><th>entry</th><th>transfer</th><th class="num">amount</th><th>when</th></tr></thead>
+        <tbody id="entries"><tr><td colspan="4" class="hint">Pick an account.</td></tr></tbody>
+      </table>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section>
+      <h2>Transfer</h2>
+      <form id="transfer">
+        <select id="from"></select> →
+        <select id="to"></select>
+        <input id="amount" type="number" min="1" step="1" value="10000" style="width:120px"> sats
+      </form>
+      <div class="row" style="margin-top:8px">
+        <input id="key" class="key" title="Idempotency-Key">
+        <button id="newkey" type="button" title="New key">↻ new key</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="primary" id="send" type="button">Send</button>
+        <button id="send-nokey" type="button">Send without key</button>
+      </div>
+      <p class="hint">Press Send twice with the same key: the second answer is 200 and the same transfer, no money moves. Change the amount, keep the key: 422 idempotency_conflict.</p>
+    </section>
+
+    <section>
+      <h2>Stress it</h2>
+      <div class="row">
+        <input id="n" type="number" min="1" max="200" value="50" style="width:70px">
+        <button id="burst" type="button">Fire N concurrent transfers (from → to)</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="pingpong" type="button">N concurrent, both directions</button>
+        <button id="storm" type="button">N concurrent retries, same key</button>
+      </div>
+      <p class="hint">All requests go out at once. The row locks mean no user balance goes below 0, and the sum of every balance stays 0.</p>
+      <div id="stress" class="result"></div>
+    </section>
+
+    <section>
+      <h2>Responses</h2>
+      <div id="log"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let accounts = [];
+let price = null;
+let selected = null;
+
+const fmt = (n) => n.toLocaleString("en-US");
+const newKey = () => "ui-" + crypto.randomUUID().slice(0, 8);
+$("key").value = newKey();
+
+async function api(method, path, body, key, { quiet = false } = {}) {
+  const headers = {};
+  if (body) headers["content-type"] = "application/json";
+  if (key) headers["idempotency-key"] = key;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const json = await res.json().catch(() => null);
+  if (!quiet) log(method, path, res.status, json, key);
+  return { status: res.status, json };
+}
+
+function log(method, path, status, json, key) {
+  const div = document.createElement("div");
+  const cls = "s" + String(status)[0];
+  div.innerHTML = `<span class="${cls}">${status}</span> ${method} ${path}${key ? `  [key ${key}]` : ""}\n`;
+  div.append(JSON.stringify(json));
+  $("log").prepend(div);
+}
+
+async function loadAccounts() {
+  const { json } = await api("GET", "/api/accounts", null, null, { quiet: true });
+  accounts = json.data;
+  const total = accounts.reduce((s, a) => s + a.balance, 0);
+  const inv = $("invariant");
+  inv.textContent = `Σ all balances = ${fmt(total)} ${total === 0 ? "✓" : "✗"}`;
+  inv.className = "pill " + (total === 0 ? "ok" : "bad");
+
+  $("accounts").innerHTML = accounts.map((a) => `
+    <tr data-id="${a.id}" class="${a.id === selected ? "selected" : ""}">
+      <td>${a.id}</td><td>${escape(a.name)}</td>
+      <td><span class="tag ${a.kind}">${a.kind}</span></td>
+      <td class="num ${a.balance < 0 ? "neg" : ""}">${fmt(a.balance)}</td>
+      <td class="num">${usd(a.balance)}</td>
+    </tr>`).join("");
+
+  for (const sel of [$("from"), $("to")]) {
+    const keep = sel.value;
+    sel.innerHTML = accounts.map((a) => `<option value="${a.id}">${a.id} · ${escape(a.name)}</option>`).join("");
+    if (keep) sel.value = keep;
+  }
+  if (!$("to").value || $("to").value === $("from").value) {
+    const other = accounts.find((a) => String(a.id) !== $("from").value);
+    if (other) $("to").value = other.id;
+  }
+  if (selected) loadEntries(selected);
+}
+
+async function loadEntries(id) {
+  selected = id;
+  const a = accounts.find((x) => x.id === id);
+  $("entries-for").textContent = a ? `— ${a.name}` : "";
+  const { json } = await api("GET", `/api/accounts/${id}/entries?limit=200`, null, null, { quiet: true });
+  $("entries").innerHTML = json.data.length ? json.data.map((e) => `
+    <tr><td>${e.id}</td><td>${e.transfer_id}</td>
+    <td class="num ${e.amount < 0 ? "neg" : "pos"}">${e.amount > 0 ? "+" : ""}${fmt(e.amount)}</td>
+    <td>${e.inserted_at.replace("T", " ").replace("Z", "")}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="hint">No entries yet.</td></tr>`;
+  document.querySelectorAll("#accounts tr").forEach((tr) =>
+    tr.classList.toggle("selected", Number(tr.dataset.id) === id));
+}
+
+async function loadPrice() {
+  const { status, json } = await api("GET", "/api/price", null, null, { quiet: true });
+  if (status === 200) {
+    price = Number(json.price);
+    $("price").textContent = `BTC-USD $${price.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+  } else {
+    $("price").textContent = `price: ${json?.errors?.detail ?? status}`;
+  }
+}
+
+const usd = (sats) => price == null ? "–"
+  : (sats * price / 1e8).toLocaleString("en-US", { style: "currency", currency: "USD" });
+const escape = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const transferBody = () => ({ from_id: Number($("from").value), to_id: Number($("to").value), amount: Number($("amount").value) });
+
+$("accounts").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-id]");
+  if (tr) loadEntries(Number(tr.dataset.id));
+});
+
+$("create").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await api("POST", "/api/accounts", { name: $("name").value });
+  $("name").value = "";
+  loadAccounts();
+});
+
+$("send").addEventListener("click", async () => {
+  await api("POST", "/api/transfers", transferBody(), $("key").value);
+  loadAccounts();
+});
+$("send-nokey").addEventListener("click", async () => {
+  await api("POST", "/api/transfers", transferBody());
+});
+$("newkey").addEventListener("click", () => { $("key").value = newKey(); });
+$("refresh").addEventListener("click", () => { loadAccounts(); loadPrice(); });
+
+// Fires `n` requests at once and tallies the status codes.
+async function fire(label, n, makeReq) {
+  const buttons = document.querySelectorAll("#burst, #pingpong, #storm");
+  buttons.forEach((b) => (b.disabled = true));
+  const before = Object.fromEntries(accounts.map((a) => [a.id, a.balance]));
+  const t0 = performance.now();
+  const results = await Promise.all(Array.from({ length: n }, (_, i) => {
+    const { body, key } = makeReq(i);
+    return api("POST", "/api/transfers", body, key, { quiet: true });
+  }));
+  const ms = Math.round(performance.now() - t0);
+  const tally = {};
+  for (const r of results) {
+    const k = r.status + (r.json?.errors ? " " + r.json.errors.detail : "");
+    tally[k] = (tally[k] || 0) + 1;
+  }
+  await loadAccounts();
+  const ids = [Number($("from").value), Number($("to").value)];
+  const lines = ids.map((id) => {
+    const a = accounts.find((x) => x.id === id);
+    return `  ${a.name}: ${fmt(before[id])} → ${fmt(a.balance)}`;
+  });
+  $("stress").textContent = `${label}: ${n} requests in ${ms} ms\n` +
+    Object.entries(tally).map(([k, v]) => `  ${v} × ${k}`).join("\n") +
+    "\nbalances:\n" + lines.join("\n") +
+    `\nΣ all balances = ${fmt(accounts.reduce((s, a) => s + a.balance, 0))}`;
+  log("POST", `/api/transfers × ${n}`, results.some((r) => r.status >= 500) ? 500 : 200, tally);
+  buttons.forEach((b) => (b.disabled = false));
+}
+
+const n = () => Math.max(1, Math.min(200, Number($("n").value) || 50));
+
+$("burst").addEventListener("click", () =>
+  fire("one direction", n(), () => ({ body: transferBody(), key: newKey() })));
+
+$("pingpong").addEventListener("click", () => {
+  const b = transferBody();
+  fire("both directions", n(), (i) => ({
+    body: i % 2 ? { ...b, from_id: b.to_id, to_id: b.from_id } : b,
+    key: newKey(),
+  }));
+});
+
+$("storm").addEventListener("click", () => {
+  const key = newKey();
+  fire(`retry storm on key ${key}`, n(), () => ({ body: transferBody(), key }));
+});
+
+loadPrice().then(loadAccounts);
+setInterval(loadPrice, 15000);
+</script>
+</body>
+</html>

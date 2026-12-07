@@ -5,10 +5,14 @@ defmodule SatsLedgerWeb.Router do
     plug :accepts, ["json"]
   end
 
+  # The playground page: one static HTML file that calls the JSON API below.
+  # It goes through no pipeline, since it is not JSON.
+  get "/", SatsLedgerWeb.PlaygroundController, :index
+
   scope "/api", SatsLedgerWeb do
     pipe_through :api
 
-    resources "/accounts", AccountController, only: [:create, :show]
+    resources "/accounts", AccountController, only: [:index, :create, :show]
     get "/accounts/:id/entries", EntryController, :index
     get "/price", PriceController, :show
     post "/transfers", TransferController, :create

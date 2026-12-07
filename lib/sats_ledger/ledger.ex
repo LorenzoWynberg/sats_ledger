@@ -43,6 +43,24 @@ defmodule SatsLedger.Ledger do
   end
 
   @doc """
+  Every account with its balance, oldest first, as `{account, balance}` pairs.
+
+  One query: a LEFT JOIN keeps accounts that have no entries yet (their SUM is
+  NULL, which coalesce turns into 0), and GROUP BY sums each account's entries.
+  """
+  @spec list_accounts() :: [{Account.t(), integer()}]
+  def list_accounts do
+    Repo.all(
+      from a in Account,
+        left_join: e in Entry,
+        on: e.account_id == a.id,
+        group_by: a.id,
+        order_by: a.id,
+        select: {a, type(coalesce(sum(e.amount), 0), :integer)}
+    )
+  end
+
+  @doc """
   The account's balance in sats: the sum of its entries, 0 when it has none.
   """
   @spec balance(integer()) :: integer()
