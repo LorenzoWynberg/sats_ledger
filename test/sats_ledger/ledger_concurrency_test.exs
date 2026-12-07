@@ -10,6 +10,7 @@ defmodule SatsLedger.LedgerConcurrencyTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
+  import SatsLedger.LedgerFixtures
 
   alias Ecto.Adapters.SQL.Sandbox
   alias SatsLedger.{Ledger, Repo}
@@ -20,9 +21,8 @@ defmodule SatsLedger.LedgerConcurrencyTest do
   setup do
     {external, users} =
       unboxed(fn ->
-        external = Repo.insert!(%Account{name: "external", kind: "external"})
-        users = for name <- ~w(alice bob carol dave), do: create_account!(name)
-        {external, users}
+        users = for name <- ~w(alice bob carol dave), do: account_fixture(%{name: name})
+        {external_account_fixture(), users}
       end)
 
     account_ids = [external.id | Enum.map(users, & &1.id)]
@@ -53,7 +53,9 @@ defmodule SatsLedger.LedgerConcurrencyTest do
           {from, to} = Enum.at(routes, rem(i, length(routes)))
           transfer(from, to, 200 + rem(i * 37, 400), "race-#{alice.id}-#{i}")
         end,
-        max_concurrency: @transfers,
+        # As many at once as there are connections in the pool: more would
+        # only queue for a connection, not for the row locks under test.
+        max_concurrency: Repo.config()[:pool_size],
         timeout: :infinity
       )
       |> Enum.map(fn {:ok, result} -> result end)
@@ -117,11 +119,6 @@ defmodule SatsLedger.LedgerConcurrencyTest do
 
   defp transfer(from, to, amount, key) do
     unboxed(fn -> Ledger.transfer(%{from_id: from.id, to_id: to.id, amount: amount}, key) end)
-  end
-
-  defp create_account!(name) do
-    {:ok, account} = Ledger.create_account(%{name: name})
-    account
   end
 
   defp delete_rows(account_ids) do

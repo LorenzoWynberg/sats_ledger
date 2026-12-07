@@ -13,6 +13,9 @@ defmodule SatsLedger.Ledger do
   alias SatsLedger.Repo
   alias SatsLedger.Ledger.{Account, Entry, Transfer}
 
+  # Ids are Postgres bigints; a larger integer cannot even be sent in a query.
+  @max_id 9_223_372_036_854_775_807
+
   @doc """
   Creates a user account. See `Account.changeset/2` for why `kind` cannot be
   chosen here.
@@ -25,12 +28,12 @@ defmodule SatsLedger.Ledger do
   end
 
   @doc """
-  Fetches an account by id. An id that is not an integer (such as `"abc"`
-  from a URL) is simply not found.
+  Fetches an account by id. An id that is not a positive bigint (such as
+  `"abc"` from a URL, or `nil`) is simply not found.
   """
   @spec get_account(term()) :: {:ok, Account.t()} | {:error, :not_found}
   def get_account(id) do
-    with {:ok, id} <- Ecto.Type.cast(:id, id),
+    with {:ok, id} when is_integer(id) and id in 1..@max_id <- Ecto.Type.cast(:id, id),
          %Account{} = account <- Repo.get(Account, id) do
       {:ok, account}
     else
@@ -105,7 +108,8 @@ defmodule SatsLedger.Ledger do
   end
 
   # Locks both accounts' rows until the transaction ends, so no other transfer
-  # touching either account can read its balance or write entries meanwhile.
+  # touching either account can run its own funds check or write entries
+  # meanwhile. (Plain reads such as balance/1 take no lock and are not blocked.)
   #
   # Both rows are locked in ONE query, ordered by id. If two transfers between
   # the same accounts ran in opposite directions and each locked its own
@@ -127,10 +131,12 @@ defmodule SatsLedger.Ledger do
     end
   end
 
-  # A retry that arrives while the first request is still running blocks on
-  # the locks above. Once it gets them the first request has committed, so the
-  # transfer it stored is visible here and is returned instead of running the
-  # funds check again (which the first request may have just used up).
+  # A retry for the same accounts that arrives while the first request is
+  # still running blocks on the locks above. Once it gets them the first
+  # request has committed, so the transfer it stored is visible here and is
+  # returned instead of running the funds check again (which the first request
+  # may have just used up). Retries touching other accounts do not wait on
+  # these locks; the unique index catches them (see handle_result/2).
   defp check_replay(repo, idempotency_key) do
     case repo.get_by(Transfer, idempotency_key: idempotency_key) do
       nil -> {:ok, nil}

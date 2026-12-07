@@ -10,7 +10,10 @@ defmodule SatsLedger.Ledger.Transfer do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias SatsLedger.Ledger.{Account, Entry}
+  alias SatsLedger.Ledger.Account
+
+  # Columns are Postgres bigints; a larger integer would fail in the database.
+  @max_bigint 9_223_372_036_854_775_807
 
   @type t :: %__MODULE__{}
 
@@ -24,7 +27,6 @@ defmodule SatsLedger.Ledger.Transfer do
 
     belongs_to :from_account, Account
     belongs_to :to_account, Account
-    has_many :entries, Entry
 
     timestamps(type: :utc_datetime, updated_at: false)
   end
@@ -37,7 +39,9 @@ defmodule SatsLedger.Ledger.Transfer do
     transfer
     |> cast(attrs, [:from_account_id, :to_account_id, :amount])
     |> validate_required([:from_account_id, :to_account_id, :amount, :idempotency_key])
-    |> validate_number(:amount, greater_than: 0)
+    |> validate_number(:amount, greater_than: 0, less_than_or_equal_to: @max_bigint)
+    |> validate_number(:from_account_id, less_than_or_equal_to: @max_bigint)
+    |> validate_number(:to_account_id, less_than_or_equal_to: @max_bigint)
     |> validate_length(:idempotency_key, max: 255)
     |> check_constraint(:amount, name: :amount_must_be_positive)
     |> unique_constraint(:idempotency_key)

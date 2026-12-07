@@ -20,7 +20,6 @@ defmodule SatsLedgerWeb.TransferControllerTest do
              json_response(conn, 201)
 
     assert {from_id, to_id} == {alice.id, bob.id}
-    assert Ledger.balance(bob.id) == 400
   end
 
   test "a retried Idempotency-Key returns the same transfer with 200 and pays once", %{

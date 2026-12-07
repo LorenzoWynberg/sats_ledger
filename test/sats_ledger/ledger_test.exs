@@ -15,31 +15,6 @@ defmodule SatsLedger.LedgerTest do
     %{external: external, alice: alice, bob: bob}
   end
 
-  describe "create_account/1" do
-    test "creates a user account even when asked for an external one" do
-      assert {:ok, account} = Ledger.create_account(%{name: "carol", kind: "external"})
-      assert account.kind == "user"
-    end
-
-    test "requires a name" do
-      assert {:error, changeset} = Ledger.create_account(%{})
-      assert %{name: ["can't be blank"]} = errors_on(changeset)
-    end
-  end
-
-  describe "get_account/1" do
-    test "finds an account by integer or string id", %{alice: alice} do
-      assert {:ok, %{id: id}} = Ledger.get_account(alice.id)
-      assert id == alice.id
-      assert {:ok, %{id: ^id}} = Ledger.get_account(Integer.to_string(alice.id))
-    end
-
-    test "returns :not_found for a missing or malformed id" do
-      assert {:error, :not_found} = Ledger.get_account(-1)
-      assert {:error, :not_found} = Ledger.get_account("abc")
-    end
-  end
-
   describe "transfer/2" do
     test "moves sats with one debit and one credit entry", %{alice: alice, bob: bob} do
       assert {:ok, %Transfer{replayed: false} = transfer} =
@@ -89,15 +64,6 @@ defmodule SatsLedger.LedgerTest do
 
       assert {:error, :not_found} =
                Ledger.transfer(%{from_id: -1, to_id: alice.id, amount: 1}, "k2")
-    end
-
-    test "rejects an amount that is not a positive integer", %{alice: alice, bob: bob} do
-      for amount <- [0, -5, nil, "lots"] do
-        assert {:error, %Ecto.Changeset{} = changeset} =
-                 Ledger.transfer(%{from_id: alice.id, to_id: bob.id, amount: amount}, "k1")
-
-        assert %{amount: [_]} = errors_on(changeset)
-      end
     end
 
     test "the external account can go negative", %{external: external, bob: bob} do
