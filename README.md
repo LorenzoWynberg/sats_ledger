@@ -16,10 +16,21 @@ mix setup          # fetch deps, create + migrate the database, run the seeds
 mix phx.server     # serves http://localhost:4000
 ```
 
-Open http://localhost:4000 for the **playground**: a page to create accounts,
-send transfers, retry them with the same key, and fire bursts of concurrent
-transfers, with a live check that all balances still sum to 0. It calls the
-same JSON API documented below.
+Then make yourself an admin key (it is printed once, and only its hash is
+stored):
+
+```sh
+mix sats.key admin "your name"
+```
+
+Two pages call the JSON API documented below:
+
+- **http://localhost:4000/admin**, the admin console (sign in with the admin
+  key): create people, deposit sats, issue each person a key, and fire bursts of
+  concurrent payments, with a live check that every sat is accounted for.
+- **http://localhost:4000**, the wallet (sign in with a person's key): their
+  balance and payments, sending to others, and the command to connect an AI
+  agent with their key.
 
 `mix setup` also runs `priv/repo/seeds.exs`, which creates the **external
 account**. On a fresh database it is account `1`. It stands for the world
@@ -59,15 +70,26 @@ user account go negative.
 - **Transfers are idempotent.** Every transfer needs an `Idempotency-Key` header
   (see below), so a client can safely retry after a timeout without paying twice.
 
-**v0 caveat: there is no authentication.** Anyone who can reach the API can
-create accounts and move money, and a transfer *from the external account* is an
-unauthenticated deposit: it creates sats out of nothing. That is fine for a v0
-demo and wrong for anything real.
+## Keys
+
+Every route except `GET /api/price` needs `Authorization: Bearer <key>`
+(401 without a valid one). There are two kinds of key:
+
+| | Admin key | Account key |
+|---|---|---|
+| Made with | `mix sats.key admin "name"` | `mix sats.key account <id> "name"`, or `POST /api/accounts/:id/keys` with an admin key |
+| Sees | every account and balance | everyone's id and name, but only its own balance, entries and transfers |
+| Sends | from any account, including deposits from the external account | only from its own account |
+| Also | creates accounts, issues keys | |
+
+Anything else is 403 `forbidden`. A key is `sk_` plus 32 random bytes; only its
+SHA-256 hash is stored, so the database never holds a working key.
+`mix sats.key revoke <id>` stops one at once.
 
 ## API
 
 All routes are under `/api` and speak JSON. Send `content-type: application/json`
-on requests with a body. The seven routes:
+on requests with a body, and your key (see above). The routes:
 
 | Method | Path | What it does |
 |---|---|---|
@@ -75,6 +97,7 @@ on requests with a body. The seven routes:
 | POST | `/api/accounts` | Create a user account |
 | GET | `/api/accounts/:id` | Show an account and its balance |
 | GET | `/api/accounts/:id/entries` | List an account's entries, newest first |
+| POST | `/api/accounts/:id/keys` | Issue a key for an account (admin); the token is in the response only |
 | GET | `/api/transfers` | List transfers, newest first; `account_id` narrows to one account |
 | POST | `/api/transfers` | Move sats between two accounts |
 | GET | `/api/price` | Latest BTC/USD price |
@@ -283,25 +306,28 @@ in that file to print the metrics to the console.
 
 ## For AI agents: MCP at `/mcp`
 
-The same ledger is also an [MCP](https://modelcontextprotocol.io) server, so an
+The ledger is also an [MCP](https://modelcontextprotocol.io) server, so an
 agent such as Claude can use it as a set of tools. It speaks JSON-RPC over
-plain HTTP POST (no streaming, no sessions) and lives in
-`SatsLedgerWeb.MCP`.
+plain HTTP POST (no streaming, no sessions) and lives in `SatsLedgerWeb.MCP`.
+
+**An agent connects with an account key and acts as that one person.** Admin
+keys are refused (403): an agent should hold the keys to one account, never to
+all of them.
 
 | Tool | Does |
 |---|---|
-| `list_accounts`, `get_account`, `list_entries`, `get_price` | Read-only |
-| `create_account` | Create a user account |
-| `transfer` | Move sats between user accounts; `idempotency_key` required |
+| `my_account` | Your account and balance |
+| `my_payments` | Payments into and out of your account |
+| `list_accounts` | Everyone you can pay (ids and names; only your balance) |
+| `get_price` | The BTC/USD price |
+| `send` | Send sats from your account; `idempotency_key` required |
 
-Two choices make it safe to hand to an agent:
-
-- **Retries are free.** Agents retry: after a timeout, or when they re-plan a
-  step. `transfer` requires an `idempotency_key`, so a retry with the same key
-  returns the original transfer (`"replayed": true`) instead of paying twice.
-- **Agents cannot mint.** A transfer from the external account creates sats,
-  so the MCP `transfer` refuses it with `deposits_not_allowed`; deposits stay
-  with the HTTP API.
+- **No way to name the sender.** `send` has no `from_id`: the sats always
+  leave the key's own account, so an agent cannot spend anyone else's.
+- **No deposits or new accounts.** Those need an admin key, which MCP refuses.
+- **Retries are free.** Agents retry after a timeout or when they re-plan a
+  step. A retry with the same `idempotency_key` returns the original payment
+  (`"replayed": true`) instead of paying twice.
 
 A tool's own failure (`insufficient_funds`, an unknown account) comes back as
 a normal result with `isError: true` so the model can read it and correct
@@ -309,5 +335,12 @@ itself; JSON-RPC errors are only for malformed calls. Browser requests from
 another site are refused (the Origin check MCP asks for), and `GET /mcp` is
 405 since the server pushes nothing.
 
-With the server running, Claude Code picks it up from `.mcp.json` in this
-repo. Elsewhere: `claude mcp add --transport http sats-ledger http://localhost:4000/mcp`.
+To connect Claude Code, the wallet page shows the command with your key in it:
+
+```sh
+claude mcp add --transport http sats-ledger http://localhost:4000/mcp \
+  --header "Authorization: Bearer sk_..."
+```
+
+The `.mcp.json` in this repo does the same from inside the project, reading the
+key from the `SATS_LEDGER_KEY` environment variable so no key is committed.

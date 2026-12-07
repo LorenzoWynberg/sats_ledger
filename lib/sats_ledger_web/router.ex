@@ -10,9 +10,10 @@ defmodule SatsLedgerWeb.Router do
     plug SatsLedgerWeb.Plugs.RequireApiKey
   end
 
-  # The playground page: one static HTML file that calls the JSON API below.
-  # It goes through no pipeline, since it is not JSON.
-  get "/", SatsLedgerWeb.PlaygroundController, :index
+  # Two static pages that call the JSON API below with a key the user pastes
+  # in. No pipeline, since they are not JSON.
+  get "/", SatsLedgerWeb.PlaygroundController, :wallet
+  get "/admin", SatsLedgerWeb.PlaygroundController, :admin
 
   # MCP for AI agents, with an account key. No :api pipeline: MCP clients send
   # an Accept header that also lists text/event-stream.
