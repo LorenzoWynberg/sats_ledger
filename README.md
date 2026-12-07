@@ -16,6 +16,11 @@ mix setup          # fetch deps, create + migrate the database, run the seeds
 mix phx.server     # serves http://localhost:4000
 ```
 
+Open http://localhost:4000 for the **playground**: a page to create accounts,
+send transfers, retry them with the same key, and fire bursts of concurrent
+transfers, with a live check that all balances still sum to 0. It calls the
+same JSON API documented below.
+
 `mix setup` also runs `priv/repo/seeds.exs`, which creates the **external
 account**. On a fresh database it is account `1`. It stands for the world
 outside the ledger and is the only account allowed to go negative. Use it as
@@ -62,10 +67,11 @@ demo and wrong for anything real.
 ## API
 
 All routes are under `/api` and speak JSON. Send `content-type: application/json`
-on requests with a body. The five routes:
+on requests with a body. The six routes:
 
 | Method | Path | What it does |
 |---|---|---|
+| GET | `/api/accounts` | List every account with its balance |
 | POST | `/api/accounts` | Create a user account |
 | GET | `/api/accounts/:id` | Show an account and its balance |
 | GET | `/api/accounts/:id/entries` | List an account's entries, newest first |
@@ -273,3 +279,34 @@ failure) and, for successes, `replayed`. A summary and counter for these are
 defined in `lib/sats_ledger_web/telemetry.ex`. No reporter is attached, so
 nothing prints them by default: uncomment `Telemetry.Metrics.ConsoleReporter`
 in that file to print the metrics to the console.
+
+## For AI agents: MCP at `/mcp`
+
+The same ledger is also an [MCP](https://modelcontextprotocol.io) server, so an
+agent such as Claude can use it as a set of tools. It speaks JSON-RPC over
+plain HTTP POST (no streaming, no sessions) and lives in
+`SatsLedgerWeb.MCP`.
+
+| Tool | Does |
+|---|---|
+| `list_accounts`, `get_account`, `list_entries`, `get_price` | Read-only |
+| `create_account` | Create a user account |
+| `transfer` | Move sats between user accounts; `idempotency_key` required |
+
+Two choices make it safe to hand to an agent:
+
+- **Retries are free.** Agents retry: after a timeout, or when they re-plan a
+  step. `transfer` requires an `idempotency_key`, so a retry with the same key
+  returns the original transfer (`"replayed": true`) instead of paying twice.
+- **Agents cannot mint.** A transfer from the external account creates sats,
+  so the MCP `transfer` refuses it with `deposits_not_allowed`; deposits stay
+  with the HTTP API.
+
+A tool's own failure (`insufficient_funds`, an unknown account) comes back as
+a normal result with `isError: true` so the model can read it and correct
+itself; JSON-RPC errors are only for malformed calls. Browser requests from
+another site are refused (the Origin check MCP asks for), and `GET /mcp` is
+405 since the server pushes nothing.
+
+With the server running, Claude Code picks it up from `.mcp.json` in this
+repo. Elsewhere: `claude mcp add --transport http sats-ledger http://localhost:4000/mcp`.

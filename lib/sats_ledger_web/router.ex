@@ -9,6 +9,11 @@ defmodule SatsLedgerWeb.Router do
   # It goes through no pipeline, since it is not JSON.
   get "/", SatsLedgerWeb.PlaygroundController, :index
 
+  # MCP for AI agents. No :api pipeline: MCP clients send an Accept header
+  # that also lists text/event-stream, and the protocol sets its own replies.
+  post "/mcp", SatsLedgerWeb.MCPController, :create
+  get "/mcp", SatsLedgerWeb.MCPController, :stream
+
   scope "/api", SatsLedgerWeb do
     pipe_through :api
 
