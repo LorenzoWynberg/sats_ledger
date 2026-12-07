@@ -3,32 +3,20 @@ defmodule SatsLedgerWeb.AccountController do
 
   alias SatsLedger.Ledger
 
-  # Error responses are handled inline for now; #5 moves them into one
-  # FallbackController shared by every API controller.
+  # Any `{:error, _}` an action returns is rendered by the FallbackController.
+  action_fallback SatsLedgerWeb.FallbackController
 
   def create(conn, params) do
-    case Ledger.create_account(params) do
-      {:ok, account} ->
-        conn
-        |> put_status(:created)
-        |> render(:show, account: account, balance: 0)
-
-      {:error, changeset} ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> render(:errors, changeset: changeset)
+    with {:ok, account} <- Ledger.create_account(params) do
+      conn
+      |> put_status(:created)
+      |> render(:show, account: account, balance: 0)
     end
   end
 
   def show(conn, %{"id" => id}) do
-    case Ledger.get_account(id) do
-      {:ok, account} ->
-        render(conn, :show, account: account, balance: Ledger.balance(account.id))
-
-      {:error, :not_found} ->
-        conn
-        |> put_status(:not_found)
-        |> json(%{errors: %{detail: "not_found"}})
+    with {:ok, account} <- Ledger.get_account(id) do
+      render(conn, :show, account: account, balance: Ledger.balance(account.id))
     end
   end
 end
