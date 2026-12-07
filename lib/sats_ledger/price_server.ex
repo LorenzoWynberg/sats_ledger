@@ -12,6 +12,8 @@ defmodule SatsLedger.PriceServer do
 
   @url "https://api.coinbase.com/v2/prices/BTC-USD/spot"
   @default_interval 30_000
+  # Until the first price arrives, try again sooner than `interval`.
+  @retry_delay 2_000
 
   ## Client API
 
@@ -22,9 +24,19 @@ defmodule SatsLedger.PriceServer do
   @doc "Returns the latest price and when it was fetched, or `{:error, :not_ready}`."
   @spec get(GenServer.server()) ::
           {:ok, %{price: Decimal.t(), fetched_at: DateTime.t()}} | {:error, :not_ready}
-  def get(server \\ __MODULE__), do: GenServer.call(server, :get)
+  def get(server \\ __MODULE__) do
+    GenServer.call(server, :get)
+  catch
+    # GenServer.call exits (it does not raise) when the server does not answer
+    # in time or is not running, e.g. while the supervisor restarts it. A
+    # `rescue` cannot see an exit, so `catch :exit` turns it into :not_ready.
+    :exit, _reason -> {:error, :not_ready}
+  end
 
-  @doc "Makes the server raise, so a test can watch the supervisor restart it."
+  @doc """
+  Makes the server raise, so the supervisor restarts it. For the demo and
+  tests only; nothing in the app calls it.
+  """
   @spec crash(GenServer.server()) :: :ok
   def crash(server \\ __MODULE__), do: GenServer.cast(server, :crash)
 
@@ -52,12 +64,16 @@ defmodule SatsLedger.PriceServer do
 
   @impl true
   def handle_info(:poll, state), do: {:noreply, poll(state)}
+  # A stray message (for example a late reply from an earlier call) must not crash the server.
+  def handle_info(_msg, state), do: {:noreply, state}
 
   ## Helpers
 
   defp poll(state) do
     state = fetch_and_store(state)
-    Process.send_after(self(), :poll, state.interval)
+    # Retry quickly while there is no price yet; once one is held, use `interval`.
+    delay = if state.latest, do: state.interval, else: @retry_delay
+    Process.send_after(self(), :poll, delay)
     state
   end
 
@@ -91,7 +107,9 @@ defmodule SatsLedger.PriceServer do
     # Also treat a raise from the HTTP stack as a failed poll. In tests, the
     # app-started instance has no Req.Test stub and lands here: it logs a
     # warning and stays :not_ready instead of dying.
-    exception -> {:error, exception}
+    exception ->
+      Logger.error(Exception.format(:error, exception, __STACKTRACE__))
+      {:error, exception}
   end
 
   defp interval(opts) do
@@ -100,9 +118,14 @@ defmodule SatsLedger.PriceServer do
 
   defp req_options do
     # `retry: false` keeps a failing poll to one attempt; the next poll is the retry.
-    # `receive_timeout` stays under GenServer.call's 5s default, so a hung
-    # Coinbase response cannot make `get/0` callers time out while a poll runs.
-    Keyword.merge([retry: false, receive_timeout: 3_000], config(:req_options, []))
+    # `connect_options: [timeout: ...]` bounds opening the connection and
+    # `receive_timeout` bounds waiting for the response; each stays under
+    # GenServer.call's 5s default, so a hung Coinbase cannot make `get/0`
+    # callers time out while a poll runs.
+    Keyword.merge(
+      [retry: false, connect_options: [timeout: 2_000], receive_timeout: 3_000],
+      config(:req_options, [])
+    )
   end
 
   defp config(key, default) do
