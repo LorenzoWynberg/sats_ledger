@@ -47,6 +47,29 @@ defmodule SatsLedger.Ledger do
   @spec balance(integer()) :: integer()
   def balance(account_id), do: Repo.one(balance_query(account_id))
 
+  @doc """
+  The account's entries, newest first. `opts` takes `:limit` (a positive
+  integer; no limit when omitted).
+
+  `inserted_at` only has one-second precision, so entries written in the same
+  second tie; `id` (which always grows) breaks the tie, keeping the order stable.
+  """
+  @spec list_entries(integer(), keyword()) :: [Entry.t()]
+  def list_entries(account_id, opts \\ []) do
+    query =
+      from e in Entry,
+        where: e.account_id == ^account_id,
+        order_by: [desc: e.inserted_at, desc: e.id]
+
+    query =
+      case Keyword.get(opts, :limit) do
+        nil -> query
+        limit -> limit(query, ^limit)
+      end
+
+    Repo.all(query)
+  end
+
   defp balance_query(account_id) do
     # SUM over a bigint column comes back from Postgres as numeric (a Decimal
     # in Elixir); type/2 casts it back to an integer in the query itself.
