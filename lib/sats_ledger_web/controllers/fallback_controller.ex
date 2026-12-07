@@ -1,0 +1,37 @@
+defmodule SatsLedgerWeb.FallbackController do
+  @moduledoc """
+  Turns `{:error, reason}` into a JSON error response.
+
+  `action_fallback` (set in a controller) tells Phoenix: if an action returns
+  something other than a `conn`, such as `{:error, :not_found}`, hand that value
+  to `call/2` here. Controllers can then return errors and never render them.
+
+  Every body has one shape: `{"errors": ...}`.
+  """
+  use SatsLedgerWeb, :controller
+
+  def call(conn, {:error, %Ecto.Changeset{} = changeset}) do
+    conn
+    |> put_status(:unprocessable_entity)
+    |> put_view(json: SatsLedgerWeb.ChangesetJSON)
+    |> render(:error, changeset: changeset)
+  end
+
+  def call(conn, {:error, :not_found}), do: error(conn, :not_found, :not_found)
+
+  def call(conn, {:error, :missing_idempotency_key}),
+    do: error(conn, :bad_request, :missing_idempotency_key)
+
+  def call(conn, {:error, reason})
+      when reason in [:insufficient_funds, :same_account, :idempotency_conflict],
+      do: error(conn, :unprocessable_entity, reason)
+
+  def call(conn, {:error, :not_ready}), do: error(conn, :service_unavailable, :not_ready)
+
+  # The body is {"errors": {"detail": "<reason as a string>"}}.
+  defp error(conn, status, reason) do
+    conn
+    |> put_status(status)
+    |> json(%{errors: %{detail: Atom.to_string(reason)}})
+  end
+end

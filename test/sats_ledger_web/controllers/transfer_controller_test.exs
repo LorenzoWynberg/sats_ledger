@@ -37,7 +37,7 @@ defmodule SatsLedgerWeb.TransferControllerTest do
   test "requires the Idempotency-Key header", %{alice: alice, bob: bob} do
     for conn <- [build_conn(), put_req_header(build_conn(), "idempotency-key", "")] do
       conn = post(conn, ~p"/api/transfers", %{from_id: alice.id, to_id: bob.id, amount: 1})
-      assert %{"errors" => %{"detail" => _}} = json_response(conn, 400)
+      assert %{"errors" => %{"detail" => "missing_idempotency_key"}} = json_response(conn, 400)
     end
 
     assert Ledger.balance(bob.id) == 0
