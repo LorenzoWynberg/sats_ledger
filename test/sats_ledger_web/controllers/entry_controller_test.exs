@@ -11,8 +11,8 @@ defmodule SatsLedgerWeb.EntryControllerTest do
     fund(external_account_fixture(), alice, 1_000)
 
     # Alice's entries, oldest to newest: +1000, -300, -200.
-    {:ok, _} = Ledger.transfer(%{from_id: alice.id, to_id: bob.id, amount: 300}, unique_key())
-    {:ok, _} = Ledger.transfer(%{from_id: alice.id, to_id: bob.id, amount: 200}, unique_key())
+    {:ok, _} = transfer(%{from_id: alice.id, to_id: bob.id, amount: 300}, unique_key())
+    {:ok, _} = transfer(%{from_id: alice.id, to_id: bob.id, amount: 200}, unique_key())
 
     %{alice: alice}
   end

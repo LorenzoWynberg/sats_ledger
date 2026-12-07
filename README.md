@@ -26,11 +26,13 @@ mix sats.key admin "your name"
 Two pages call the JSON API documented below:
 
 - **http://localhost:4000/admin**, the admin console (sign in with the admin
-  key): create people, deposit sats, issue each person a key, and fire bursts of
-  concurrent payments, with a live check that every sat is accounted for.
-- **http://localhost:4000**, the wallet (sign in with a person's key): their
-  balance and payments, sending to others, and the command to connect an AI
-  agent with their key.
+  key): add people, deposit sats, send each person a setup link, and watch every
+  payment with a live check that every sat is accounted for.
+- **http://localhost:4000**, the wallet. A person opens their setup link, gets
+  12 words made in their browser, and from then on unlocks with a passkey (or
+  types the words on a new device). They send signed payments, give AI agents
+  keys with a daily limit, and can fire bursts of concurrent payments to try to
+  break the ledger.
 
 `mix setup` also runs `priv/repo/seeds.exs`, which creates the **external
 account**. On a fresh database it is account `1`. It stands for the world
@@ -70,26 +72,56 @@ user account go negative.
 - **Transfers are idempotent.** Every transfer needs an `Idempotency-Key` header
   (see below), so a client can safely retry after a timeout without paying twice.
 
-## Keys
+## Who can do what
 
-Every route except `GET /api/price` needs `Authorization: Bearer <key>`
-(401 without a valid one). There are two kinds of key:
+Nobody, the server and its admins included, can spend a person's sats without
+them. Every payment out of a user account carries authority the server cannot
+make up, checked inside the transfer's transaction under the same lock as the
+funds check:
 
-| | Admin key | Account key |
-|---|---|---|
-| Made with | `mix sats.key admin "name"` | `mix sats.key account <id> "name"`, or `POST /api/accounts/:id/keys` with an admin key |
-| Sees | every account and balance | everyone's id and name, but only its own balance, entries and transfers |
-| Sends | from any account, including deposits from the external account | only from its own account |
-| Also | creates accounts, issues keys | |
+| Caller | How they prove it | Reads | Sends |
+|---|---|---|---|
+| Admin | an admin key, `mix sats.key admin "name"` | every account | deposits only (from the external account); creates accounts and setup links |
+| Person | their wallet: an Ed25519 key made from 12 words, in the browser | their own account | from their account, each payment signed with their key |
+| Agent | an agent key the person made in their wallet | the person's account | from that account, up to a daily limit the person signed |
 
-Anything else is 403 `forbidden`. A key is `sk_` plus 32 random bytes; only its
-SHA-256 hash is stored, so the database never holds a working key.
-`mix sats.key revoke <id>` stops one at once.
+**Setting up.** An admin creates the account and a one-time setup link
+(`POST /api/accounts/:id/setup_code`). Opening it, the wallet makes 12 words
+(BIP39) in the browser, derives an Ed25519 key from them and registers only the
+public key (`POST /api/setup`). The link then stops working, and no new one can
+be made: once an account has a key, no one can swap it.
+
+**Signing in.** The wallet asks for a challenge (`GET /api/session/challenge`),
+signs it and gets a 12-hour session token (`POST /api/session`). No password,
+and no server-made key to paste. A session can only *read*: each payment also
+carries the owner's signature over `from`, `to`, `amount` and the
+`Idempotency-Key`, so a stolen session token shows balances but moves nothing,
+and a signed payment cannot be altered or reused under another key.
+
+**On a device.** The wallet can seal the 12 words with a passkey (its PRF
+secret becomes an AES-GCM key), so a fingerprint, face or PIN unlocks it next
+time. Without a passkey the words stay in the tab only until it closes.
+
+**Agents.** In the wallet, a person names an agent and a daily limit and signs
+that grant; the server makes an `sk_` key for it and shows it once
+(`POST /api/agent_keys`; list and revoke with `GET` / `DELETE`). Its payments
+count against the limit (sats sent since midnight UTC), summed under the
+sender's row lock so two payments cannot both squeeze under it.
+
+Keys and setup codes are 32 random bytes; only their SHA-256 hash is stored.
+`mix sats.key revoke <id>` stops any key at once.
+
+**What this does not do.** There is no admin recovery: if a person loses their
+12 words and every device they unlocked, the account is gone for good. That is
+the price of the server not being able to spend for them. This is a demo, too:
+the 12 words are not compatible with any bitcoin wallet (they only make this
+ledger's signing key), and sessions cannot be revoked before they expire.
 
 ## API
 
 All routes are under `/api` and speak JSON. Send `content-type: application/json`
-on requests with a body, and your key (see above). The routes:
+on requests with a body, and `Authorization: Bearer <token>` (an `sk_` key or a
+wallet session token, see above) on all but the public routes. The routes:
 
 | Method | Path | What it does |
 |---|---|---|
@@ -97,10 +129,14 @@ on requests with a body, and your key (see above). The routes:
 | POST | `/api/accounts` | Create a user account |
 | GET | `/api/accounts/:id` | Show an account and its balance |
 | GET | `/api/accounts/:id/entries` | List an account's entries, newest first |
-| POST | `/api/accounts/:id/keys` | Issue a key for an account (admin); the token is in the response only |
+| POST | `/api/accounts/:id/setup_code` | A one-time setup code for an account with no key yet (admin) |
 | GET | `/api/transfers` | List transfers, newest first; `account_id` narrows to one account |
-| POST | `/api/transfers` | Move sats between two accounts |
-| GET | `/api/price` | Latest BTC/USD price |
+| POST | `/api/transfers` | Move sats: a deposit (admin), a signed payment (wallet), or an agent's |
+| GET, POST, DELETE | `/api/agent_keys` | A wallet's agent keys: list, create from a signed grant, revoke |
+| GET | `/api/price` | Latest BTC/USD price (public) |
+| GET | `/api/session/challenge` | A challenge to sign (public) |
+| POST | `/api/session` | A signed challenge for a session token (public) |
+| POST | `/api/setup` | Register a wallet's public key with a setup code (public) |
 
 The responses below were captured from a real run on a fresh database. Ids,
 timestamps and the price will differ on yours.
@@ -159,12 +195,22 @@ Body: `from_id`, `to_id` and `amount` (a positive integer of sats, at most
 `2_100_000_000_000_000`, the 21 million BTC supply, so a sum of entries can never
 overflow the database's bigint). Header:
 `Idempotency-Key`, any non-empty string up to 255 characters. Use a new one for
-each new payment.
+each new payment. From a wallet session the body also needs `signature`: the
+sender's Ed25519 signature (base64url) of
 
-Deposit 100000 sats from the external account (id 1) into alice (id 2):
+```
+sats_ledger payment v1
+from:<from_id>
+to:<to_id>
+amount:<amount>
+key:<Idempotency-Key>
+```
+
+With an admin key, deposit 100000 sats from the external account (id 1) into alice (id 2):
 
 ```sh
 curl -i -X POST http://localhost:4000/api/transfers \
+  -H "authorization: Bearer $ADMIN_KEY" \
   -H 'content-type: application/json' -H 'Idempotency-Key: dep-1' \
   -d '{"from_id":1,"to_id":2,"amount":100000}'
 ```
@@ -238,10 +284,16 @@ below are produced by `SatsLedgerWeb.FallbackController`: a controller returns
 |---|---|---|
 | 400 | `{"errors":{"detail":"missing_idempotency_key"}}` | `POST /api/transfers` without a non-empty `Idempotency-Key` header |
 | 400 | `{"errors":{"detail":"invalid_idempotency_key"}}` | `POST /api/transfers` with an `Idempotency-Key` header that is not valid UTF-8 |
+| 401 | `{"errors":{"detail":"unauthorized"}}` | no valid key or session token; a failed sign-in |
+| 403 | `{"errors":{"detail":"forbidden"}}` | the caller may not do this: another person's account, an admin sending from a user account, an agent sending from an account not its own |
+| 409 | `{"errors":{"detail":"already_set_up"}}` | a setup code for an account that already has a key (`key_in_use`: these words already belong to another account) |
 | 404 | `{"errors":{"detail":"not_found"}}` | unknown account id (in the URL, or `from_id` / `to_id` in a transfer) |
 | 422 | `{"errors":{"detail":"insufficient_funds"}}` | the sender is a user account and its balance is below `amount` |
 | 422 | `{"errors":{"detail":"same_account"}}` | `from_id` equals `to_id` |
 | 422 | `{"errors":{"detail":"idempotency_conflict"}}` | the key was already used for a different request |
+| 422 | `{"errors":{"detail":"invalid_signature"}}` | a wallet payment or agent grant whose signature is missing or not the owner's for exactly this request |
+| 422 | `{"errors":{"detail":"daily_limit_exceeded"}}` | an agent's payment would pass the daily limit its owner signed |
+| 422 | `{"errors":{"detail":"invalid_setup_code"}}` | a setup code that is unknown or already used |
 | 422 | `{"errors":{"amount":["must be greater than 0"]}}` | validation failure: field name mapped to a list of messages (also a missing `name`, a missing or non-integer `amount`, ...) |
 | 503 | `{"errors":{"detail":"not_ready"}}` | `GET /api/price` before the first successful fetch |
 
@@ -310,13 +362,12 @@ The ledger is also an [MCP](https://modelcontextprotocol.io) server, so an
 agent such as Claude can use it as a set of tools. It speaks JSON-RPC over
 plain HTTP POST (no streaming, no sessions) and lives in `SatsLedgerWeb.MCP`.
 
-**An agent connects with an account key and acts as that one person.** Admin
-keys are refused (403): an agent should hold the keys to one account, never to
-all of them.
+**An agent connects with an agent key and acts for that one person, within the
+daily limit they signed.** Admin keys and wallet sessions are refused (403).
 
 | Tool | Does |
 |---|---|
-| `my_account` | Your account and balance |
+| `my_account` | Your account, balance and what is left of today's limit |
 | `my_payments` | Payments into and out of your account |
 | `list_accounts` | Everyone you can pay (ids and names; only your balance) |
 | `get_price` | The BTC/USD price |
@@ -324,6 +375,8 @@ all of them.
 
 - **No way to name the sender.** `send` has no `from_id`: the sats always
   leave the key's own account, so an agent cannot spend anyone else's.
+- **A daily limit.** A `send` that would pass it fails with
+  `daily_limit_exceeded`. A retry of a payment already made still answers.
 - **No deposits or new accounts.** Those need an admin key, which MCP refuses.
 - **Retries are free.** Agents retry after a timeout or when they re-plan a
   step. A retry with the same `idempotency_key` returns the original payment
@@ -335,7 +388,8 @@ itself; JSON-RPC errors are only for malformed calls. Browser requests from
 another site are refused (the Origin check MCP asks for), and `GET /mcp` is
 405 since the server pushes nothing.
 
-To connect Claude Code, the wallet page shows the command with your key in it:
+To connect Claude Code, create an agent key in the wallet; it shows the command
+with the key in it:
 
 ```sh
 claude mcp add --transport http sats-ledger http://localhost:4000/mcp \

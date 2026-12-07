@@ -1,99 +1,218 @@
 defmodule SatsLedger.Auth do
   @moduledoc """
-  API keys, and what each key may do.
+  Who is calling, and what they may do.
 
-  A key is a random token shown once when it is created. Only its SHA-256 hash
-  is stored, so a leaked database does not leak working keys. Because the
-  token is 32 random bytes, a plain hash is enough: there is nothing to guess,
-  so the slow, salted hashes used for passwords are not needed here.
+  There are three kinds of caller (a "principal"):
+
+    * `{:admin, key}`: an admin key. Creates accounts, makes deposits and sees
+      everything, but cannot send from anyone's account: that needs the
+      owner's signature, which only their wallet can make.
+    * `{:session, account_id}`: a person signed in to their wallet. Reads their
+      own account; each payment they send is signed separately.
+    * `{:agent, key}`: an agent key the account's owner granted in their
+      wallet. Reads that account and sends from it within a daily limit.
+
+  Keys (`sk_` + 32 random bytes) are shown once when made. Only their SHA-256
+  hash is stored, so a leaked database holds no working key. With 256 random
+  bits there is nothing to guess, so the slow, salted hashes used for
+  passwords are not needed. Setup codes are stored the same way.
   """
   import Ecto.Query
 
-  alias SatsLedger.Repo
+  alias SatsLedger.{Repo, Signing}
   alias SatsLedger.Auth.ApiKey
   alias SatsLedger.Ledger
   alias SatsLedger.Ledger.Account
 
-  @prefix "sk_"
+  @type principal :: {:admin, ApiKey.t()} | {:agent, ApiKey.t()} | {:session, integer()}
 
-  @doc """
-  Creates a key and returns `{:ok, token, key}`. The token is never stored:
-  hand it to its user now, it cannot be shown again.
+  # ---- Admin keys -----------------------------------------------------------
 
-  `account_id: nil` makes an admin key. The account must be a user account:
-  the external account is the outside world, and nobody acts for it.
-  """
-  @spec create_key(String.t(), integer() | nil) ::
-          {:ok, String.t(), ApiKey.t()} | {:error, :not_found | :not_a_user_account}
-  def create_key(name, account_id \\ nil) do
-    with :ok <- check_account(account_id) do
-      token = @prefix <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-
-      key =
-        Repo.insert!(%ApiKey{name: name, account_id: account_id, token_hash: hash(token)})
-
-      {:ok, token, key}
-    end
+  @doc "Creates an admin key and returns `{:ok, token, key}`; the token is never stored."
+  @spec create_admin_key(String.t()) :: {:ok, String.t(), ApiKey.t()}
+  def create_admin_key(name) do
+    token = new_token("sk_")
+    {:ok, token, Repo.insert!(%ApiKey{name: name, token_hash: hash(token)})}
   end
 
-  defp check_account(nil), do: :ok
-
-  defp check_account(account_id) do
-    case Ledger.get_account(account_id) do
-      {:ok, %Account{kind: "user"}} -> :ok
-      {:ok, _external} -> {:error, :not_a_user_account}
-      error -> error
-    end
-  end
-
-  @doc "Finds the live (not revoked) key for a token."
-  @spec authenticate(term()) :: {:ok, ApiKey.t()} | {:error, :unauthorized}
-  def authenticate(@prefix <> _ = token) do
+  @doc "Finds the live (not revoked) key for an `sk_` token."
+  @spec authenticate_key(term()) :: {:ok, principal()} | {:error, :unauthorized}
+  def authenticate_key("sk_" <> _ = token) do
     query = from k in ApiKey, where: k.token_hash == ^hash(token) and is_nil(k.revoked_at)
 
     case Repo.one(query) do
-      %ApiKey{} = key -> {:ok, key}
+      %ApiKey{account_id: nil} = key -> {:ok, {:admin, key}}
+      %ApiKey{} = key -> {:ok, {:agent, key}}
       nil -> {:error, :unauthorized}
     end
   end
 
-  def authenticate(_token), do: {:error, :unauthorized}
+  def authenticate_key(_token), do: {:error, :unauthorized}
 
-  @doc "Revokes a key: it stops working at once and cannot be restored."
+  @doc "Revokes any key by id (admin tooling): it stops working at once."
   @spec revoke_key(integer()) :: :ok | {:error, :not_found}
-  def revoke_key(id) do
-    now = DateTime.utc_now(:second)
+  def revoke_key(id), do: revoke(from(k in ApiKey, where: k.id == ^id))
 
-    case Repo.update_all(from(k in ApiKey, where: k.id == ^id and is_nil(k.revoked_at)),
-           set: [revoked_at: now]
+  # ---- Setting up an account ------------------------------------------------
+
+  @doc """
+  A one-time code that lets the account's owner register their public key.
+  Only for an account that has none yet: once set up, no one, admins
+  included, can swap in another key, because that would hand them the
+  account. A new code replaces any earlier one.
+  """
+  @spec new_setup_code(integer()) :: {:ok, String.t()} | {:error, :not_found | :already_set_up}
+  def new_setup_code(account_id) do
+    with {:ok, account} <- Ledger.get_account(account_id),
+         :ok <- check_unclaimed(account) do
+      code = new_token("")
+      account |> Ecto.Changeset.change(setup_code_hash: hash(code)) |> Repo.update!()
+      {:ok, code}
+    end
+  end
+
+  defp check_unclaimed(%Account{kind: "user", public_key: nil}), do: :ok
+  defp check_unclaimed(%Account{kind: "user"}), do: {:error, :already_set_up}
+  defp check_unclaimed(%Account{}), do: {:error, :not_found}
+
+  @doc """
+  Registers `public_key` for the account the setup code belongs to, and uses
+  up the code. The update only matches an account still without a key, so two
+  wallets racing with the same code cannot both win.
+  """
+  @spec set_up(String.t(), binary()) ::
+          {:ok, Account.t()} | {:error, :invalid_setup_code | :key_in_use}
+  def set_up(code, <<_::256>> = public_key) when is_binary(code) do
+    query =
+      from a in Account,
+        where: a.setup_code_hash == ^hash(code) and is_nil(a.public_key),
+        select: a
+
+    try do
+      case Repo.update_all(query, set: [public_key: public_key, setup_code_hash: nil]) do
+        {1, [account]} -> {:ok, account}
+        {0, _} -> {:error, :invalid_setup_code}
+      end
+    rescue
+      # The unique index: these words already belong to another account.
+      e in Postgrex.Error ->
+        if e.postgres.code == :unique_violation,
+          do: {:error, :key_in_use},
+          else: reraise(e, __STACKTRACE__)
+    end
+  end
+
+  def set_up(_code, _public_key), do: {:error, :invalid_setup_code}
+
+  @doc "The account a public key belongs to, for signing in."
+  @spec account_for_key(binary()) :: {:ok, Account.t()} | {:error, :unauthorized}
+  def account_for_key(<<_::256>> = public_key) do
+    case Repo.get_by(Account, public_key: public_key) do
+      %Account{} = account -> {:ok, account}
+      nil -> {:error, :unauthorized}
+    end
+  end
+
+  def account_for_key(_public_key), do: {:error, :unauthorized}
+
+  # ---- Agent keys -----------------------------------------------------------
+
+  @doc """
+  Creates an agent key for `account_id`, if `signature` is the account
+  owner's signature of the grant (`Signing.grant_message/4`). The server
+  cannot make that signature, so it cannot hand an agent anyone's account.
+  """
+  @spec create_agent_key(integer(), map()) ::
+          {:ok, String.t(), ApiKey.t()} | {:error, :invalid_signature | :invalid_grant}
+  def create_agent_key(account_id, %{name: name, daily_limit: limit, nonce: nonce, signature: sig})
+      when is_binary(name) and name != "" and byte_size(name) <= 255 and is_integer(limit) and
+             limit > 0 and is_binary(nonce) and byte_size(nonce) in 16..64 do
+    {:ok, account} = Ledger.get_account(account_id)
+    message = Signing.grant_message(account_id, name, limit, nonce)
+
+    if Signing.valid?(message, sig, account.public_key) do
+      token = new_token("sk_")
+
+      key =
+        Repo.insert!(%ApiKey{
+          name: name,
+          account_id: account_id,
+          daily_limit: limit,
+          grant_signature: sig,
+          token_hash: hash(token)
+        })
+
+      {:ok, token, key}
+    else
+      {:error, :invalid_signature}
+    end
+  end
+
+  def create_agent_key(_account_id, _grant), do: {:error, :invalid_grant}
+
+  @doc "The account's live agent keys, newest first."
+  @spec list_agent_keys(integer()) :: [ApiKey.t()]
+  def list_agent_keys(account_id) do
+    Repo.all(
+      from k in ApiKey,
+        where: k.account_id == ^account_id and is_nil(k.revoked_at),
+        order_by: [desc: k.id]
+    )
+  end
+
+  @doc "Revokes one of the account's own agent keys. Taking power away needs no signature."
+  @spec revoke_agent_key(integer(), term()) :: :ok | {:error, :not_found}
+  def revoke_agent_key(account_id, key_id) do
+    case Ecto.Type.cast(:id, key_id) do
+      {:ok, id} when is_integer(id) ->
+        revoke(from(k in ApiKey, where: k.id == ^id and k.account_id == ^account_id))
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  defp revoke(query) do
+    case Repo.update_all(where(query, [k], is_nil(k.revoked_at)),
+           set: [revoked_at: DateTime.utc_now(:second)]
          ) do
       {1, _} -> :ok
       {0, _} -> {:error, :not_found}
     end
   end
 
-  @spec admin?(ApiKey.t()) :: boolean()
-  def admin?(%ApiKey{account_id: nil}), do: true
-  def admin?(%ApiKey{}), do: false
+  # ---- What each principal may do --------------------------------------------
+
+  @doc "The account a principal acts for; nil for an admin."
+  @spec account_id(principal()) :: integer() | nil
+  def account_id({:admin, _key}), do: nil
+  def account_id({:agent, %ApiKey{account_id: id}}), do: id
+  def account_id({:session, id}), do: id
 
   @doc """
-  Whether `key` may see or act on `account_id`: an admin may, an account key
-  only for its own account. Used both to read an account and to send from it.
-  The id may come straight from a request (`"2"` or `2`), so it is cast first.
+  Whether the principal may see `account_id`: an admin may see any account,
+  anyone else only their own. The id may come straight from a request
+  (`"2"` or `2`), so it is cast first.
   """
-  @spec authorize_account(ApiKey.t(), term()) :: :ok | {:error, :forbidden}
-  def authorize_account(%ApiKey{account_id: nil}, _account_id), do: :ok
+  @spec authorize_read(principal(), term()) :: :ok | {:error, :forbidden}
+  def authorize_read({:admin, _key}, _account_id), do: :ok
 
-  def authorize_account(%ApiKey{account_id: own}, account_id) do
+  def authorize_read(principal, account_id) do
+    own = account_id(principal)
+
     case Ecto.Type.cast(:id, account_id) do
       {:ok, ^own} -> :ok
       _ -> {:error, :forbidden}
     end
   end
 
-  @doc "Admin-only actions: creating accounts, deposits, reading everything."
-  @spec authorize_admin(ApiKey.t()) :: :ok | {:error, :forbidden}
-  def authorize_admin(key), do: if(admin?(key), do: :ok, else: {:error, :forbidden})
+  @doc "Admin-only actions: creating accounts, setup codes and deposits."
+  @spec authorize_admin(principal()) :: :ok | {:error, :forbidden}
+  def authorize_admin({:admin, _key}), do: :ok
+  def authorize_admin(_principal), do: {:error, :forbidden}
+
+  defp new_token(prefix),
+    do: prefix <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
   defp hash(token), do: :crypto.hash(:sha256, token)
 end

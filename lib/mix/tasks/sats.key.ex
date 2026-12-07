@@ -1,11 +1,12 @@
 defmodule Mix.Tasks.Sats.Key do
-  @shortdoc "Creates or revokes API keys"
+  @shortdoc "Creates an admin key, or revokes a key"
   @moduledoc """
-  Creates or revokes API keys. A new key is printed once and never stored.
+  Creates an admin key, or revokes any key. A new key is printed once and
+  never stored. (Agent keys are made by each account's owner in their
+  wallet, since each carries the owner's signature.)
 
-      mix sats.key admin "lorenzo"            # an admin key
-      mix sats.key account 2 "alice's agent"  # a key that acts for account 2
-      mix sats.key revoke 7                   # revoke key 7
+      mix sats.key admin "lorenzo"   # an admin key
+      mix sats.key revoke 7          # revoke key 7
   """
   use Mix.Task
 
@@ -14,11 +15,7 @@ defmodule Mix.Tasks.Sats.Key do
   @requirements ["app.start"]
 
   @impl true
-  def run(["admin", name]), do: print(Auth.create_key(name, nil))
-
-  def run(["account", account_id, name]) do
-    print(Auth.create_key(name, String.to_integer(account_id)))
-  end
+  def run(["admin", name]), do: print(Auth.create_admin_key(name))
 
   def run(["revoke", id]) do
     case Auth.revoke_key(String.to_integer(id)) do
@@ -30,16 +27,12 @@ defmodule Mix.Tasks.Sats.Key do
   def run(_args), do: Mix.raise("Usage:\n\n" <> @moduledoc)
 
   defp print({:ok, token, key}) do
-    who = if key.account_id, do: "account #{key.account_id}", else: "admin"
-
     Mix.shell().info("""
-    Created key #{key.id} (#{who}): #{key.name}
+    Created admin key #{key.id}: #{key.name}
 
         #{token}
 
     Copy it now: it is not stored and cannot be shown again.
     """)
   end
-
-  defp print({:error, reason}), do: Mix.raise("Could not create the key: #{reason}")
 end

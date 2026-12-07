@@ -16,6 +16,9 @@ defmodule SatsLedger.Ledger.Account do
   schema "accounts" do
     field :name, :string
     field :kind, :string, default: "user"
+    # See SatsLedger.Signing. NULL until the person sets up their wallet.
+    field :public_key, :binary
+    field :setup_code_hash, :binary, redact: true
 
     timestamps(type: :utc_datetime)
   end

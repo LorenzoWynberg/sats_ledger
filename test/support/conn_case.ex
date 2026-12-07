@@ -32,21 +32,27 @@ defmodule SatsLedgerWeb.ConnCase do
   end
 
   # Every test's `conn` carries an admin key, so a test that is not about
-  # access control can ignore it; `with_key/2` swaps in another key.
+  # access control can ignore it; `with_key/2` swaps in another token.
   setup tags do
     SatsLedger.DataCase.setup_sandbox(tags)
-    {:ok, token, _key} = SatsLedger.Auth.create_key("test admin")
+    {:ok, token, _key} = SatsLedger.Auth.create_admin_key("test admin")
     {:ok, conn: with_key(Phoenix.ConnTest.build_conn(), token)}
   end
 
-  @doc "Sends `token` as the request's API key."
+  @doc "Sends `token` (an `sk_` key or a session token) as the request's bearer token."
   def with_key(conn, token) do
     Plug.Conn.put_req_header(conn, "authorization", "Bearer " <> token)
   end
 
-  @doc "Creates a key for `account` and returns its token."
-  def account_token(account) do
-    {:ok, token, _key} = SatsLedger.Auth.create_key("test key", account.id)
-    token
+  @doc "A conn signed in to `account`'s wallet, as if it had signed a challenge."
+  def session_conn(account) do
+    token = Phoenix.Token.sign(SatsLedgerWeb.Endpoint, "session", account.id)
+    with_key(Phoenix.ConnTest.build_conn(), token)
+  end
+
+  @doc "A conn holding a fresh agent key for `account`."
+  def agent_conn(account, daily_limit \\ 1_000_000) do
+    {token, _key} = SatsLedger.LedgerFixtures.agent_key_fixture(account, daily_limit)
+    with_key(Phoenix.ConnTest.build_conn(), token)
   end
 end

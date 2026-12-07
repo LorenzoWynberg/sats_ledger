@@ -10,7 +10,7 @@ defmodule SatsLedgerWeb.MCP do
   `SatsLedgerWeb.MCPController` carries it over HTTP ("Streamable HTTP"
   transport, answering with plain JSON, never a stream).
 
-  The caller is identified by an account key (see `SatsLedgerWeb.MCPController`),
+  The caller is identified by an agent key (see `SatsLedgerWeb.MCPController`),
   and every tool acts for that account.
 
   The server is stateless: no session is kept between requests, which is all

@@ -73,21 +73,42 @@
 
   .agent { margin-top: 24px; }
   .agent p { color: var(--muted); margin: 0 0 12px; max-width: 70ch; }
-  .agent ul { margin: 0 0 14px; padding-left: 20px; color: var(--muted); }
-  .agent li { margin: 2px 0; }
   pre { margin: 0; background: #16213a; color: #e8ecf3; border-radius: var(--radius-sm); padding: 14px 16px; overflow-x: auto; font: 13px/1.6 var(--mono); white-space: pre-wrap; word-break: break-all; }
   .copyrow { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 12px; }
 
-  .signin { max-width: 460px; margin: 12vh auto 0; }
-  .signin h2 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.02em; }
-  .signin p { color: var(--muted); margin: 0 0 18px; }
-  .signin form { display: grid; gap: 10px; }
-  .signin .err { color: var(--out); font-size: 15px; margin: 0; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
   .bump { animation: bump .6s ease; }
   @keyframes bump { 0% { color: var(--sat); } 100% { color: var(--ink); } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  /* Getting in: setup, unlock, words */
+  .gate { max-width: 560px; margin: 8vh auto 0; }
+  .gate h2 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.02em; }
+  .gate p { color: var(--muted); margin: 0 0 16px; }
+  .gate .err { color: var(--out); font-size: 15px; margin: 10px 0 0; min-height: 1.5em; }
+  .gate .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .words { list-style: none; counter-reset: w; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 0 16px; padding: 0; }
+  @media (max-width: 520px) { .words { grid-template-columns: repeat(2, 1fr); } }
+  .words li { counter-increment: w; background: var(--paper); border-radius: var(--radius-sm); padding: 8px 10px; font-weight: 600; }
+  .words li::before { content: counter(w); color: var(--muted); font-weight: 500; font-size: 13px; margin-right: 8px; }
+  .warn { background: #fdf1df; color: #6b4205; border-radius: var(--radius-sm); padding: 12px 14px; font-size: 15px; margin: 0 0 16px; }
+  .confirm { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  textarea { width: 100%; min-height: 96px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; font: 16px/1.5 var(--font); resize: vertical; }
+
+  .tests { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .test { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 14px; display: grid; gap: 8px; align-content: start; }
+  .test h4 { margin: 0; font-size: 17px; }
+  .test p { margin: 0; color: var(--muted); font-size: 15px; }
+  .test .out { font-size: 15px; }
+
+  .keys { list-style: none; margin: 0 0 16px; padding: 0; }
+  .keys li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .keys li:first-child { border-top: 0; }
+  .keys .when { color: var(--muted); font-size: 14px; }
+  .newkey { display: grid; grid-template-columns: 1fr 180px auto; gap: 10px; align-items: end; }
+  @media (max-width: 620px) { .newkey { grid-template-columns: 1fr; } }
+  .newkey .field { margin: 0; }
+  .made { margin-top: 16px; }
 </style>
 </head>
 <body>
@@ -96,20 +117,56 @@
     <h1 class="brand">sats ledger <small>wallet</small></h1>
     <nav class="nav">
       <span id="price"></span>
-      <button type="button" class="linkish" id="signout" hidden>Sign out</button>
+      <button type="button" class="linkish" id="lock" hidden>Lock</button>
     </nav>
   </header>
 
-  <section class="signin card" id="signin" hidden>
-    <h2>Sign in to your wallet</h2>
-    <p>Paste the key you were given. It works for your account only.</p>
-    <form id="signin-form">
-      <label for="key" class="sr-only">Your key</label>
-      <input id="key" placeholder="sk_…" autocomplete="off" required>
-      <button class="btn">Sign in</button>
-      <p class="err" id="signin-err" role="alert"></p>
+  <!-- 1. Setting up, from an admin's setup link -->
+  <section class="gate card" id="gate-setup" hidden>
+    <div id="setup-show">
+      <h2>Your 12 words</h2>
+      <p>These words are your wallet. They were made in this browser and are never sent anywhere: the server only learns a public key made from them.</p>
+      <ol class="words" id="words"></ol>
+      <p class="warn">Write them down, in order, and keep them somewhere safe. Anyone with them can spend your sats. If you lose them and every device you unlocked, nobody can get your account back, not even an admin.</p>
+      <button class="btn" id="setup-wrote">I wrote them down</button>
+    </div>
+    <form id="setup-confirm" hidden>
+      <h2>Check your words</h2>
+      <p>Type these three words from your list.</p>
+      <div class="confirm" id="confirm"></div>
+      <div class="row"><button class="btn">Create my wallet</button><button type="button" class="linkish" id="setup-back">Show the words again</button></div>
+      <p class="err" id="setup-err" role="alert"></p>
     </form>
-    <p class="hint" style="margin-top:16px">No key yet? An admin issues one from the <a href="/admin">admin console</a>.</p>
+  </section>
+
+  <!-- 2. Keeping the wallet on this device -->
+  <section class="gate card" id="gate-remember" hidden>
+    <h2>Unlock this device with a passkey?</h2>
+    <p>Your words get sealed on this device with a passkey, so next time your fingerprint, face or PIN opens the wallet. The sealed words are useless without the passkey.</p>
+    <div class="row"><button class="btn" id="remember-yes">Use a passkey</button><button type="button" class="linkish" id="remember-no">Not now</button></div>
+    <p class="err" id="remember-err" role="alert"></p>
+  </section>
+
+  <!-- 3. Unlocking a device that has a passkey -->
+  <section class="gate card" id="gate-unlock" hidden>
+    <h2 id="unlock-title">Welcome back</h2>
+    <p>Unlock your wallet with the passkey on this device.</p>
+    <div class="row"><button class="btn" id="unlock">Unlock with passkey</button><button type="button" class="linkish" id="use-words">Use my 12 words instead</button></div>
+    <p class="err" id="unlock-err" role="alert"></p>
+    <p class="hint" style="margin-top:12px"><button type="button" class="linkish" id="forget" style="font-weight:500">Forget this device</button></p>
+  </section>
+
+  <!-- 4. Opening the wallet with the 12 words (a new device, or recovery) -->
+  <section class="gate card" id="gate-words" hidden>
+    <h2>Open your wallet</h2>
+    <p>Type your 12 words, in order, separated by spaces.</p>
+    <form id="words-form">
+      <label for="words-in" class="sr-only">Your 12 words</label>
+      <textarea id="words-in" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn">Open wallet</button></div>
+      <p class="err" id="words-err" role="alert"></p>
+    </form>
+    <p class="hint">New here? An admin can send you a setup link from the <a href="/admin">admin console</a>.</p>
   </section>
 
   <div id="app" hidden>
@@ -134,6 +191,7 @@
           </div>
         </div>
         <button class="btn primary" id="send">Send</button>
+        <p class="hint" style="margin-top:8px">Signed in this browser with your key before it leaves.</p>
         <div class="result" id="result" role="status" hidden></div>
       </section>
 
@@ -144,69 +202,215 @@
     </div>
 
     <section class="card agent" aria-labelledby="agent-title">
-      <h3 id="agent-title">Let an AI agent use your wallet</h3>
-      <p>Connect an agent such as Claude with your key and it can check your balance and pay people for you. It acts as you, with the same limits:</p>
-      <ul>
-        <li>It can only send from your account, never anyone else's.</li>
-        <li>It cannot add sats or create accounts.</li>
-        <li>If it retries a payment, you are charged once.</li>
-      </ul>
-      <div class="copyrow">
-        <span class="label">Run this in a terminal to connect Claude Code</span>
-        <button type="button" class="btn quiet" id="copy-cmd">Copy</button>
+      <h3 id="agent-title">AI agents</h3>
+      <p>Give an agent such as Claude its own key. It can check your balance and pay people for you, from your account only, up to a daily limit you sign. Revoke it here at any time.</p>
+      <ul class="keys" id="keys"></ul>
+      <form class="newkey" id="newkey">
+        <label class="field"><span>Agent name</span><input id="agent-name" value="Claude" maxlength="255" required></label>
+        <label class="field"><span>Daily limit (sats)</span><input id="agent-limit" type="number" min="1" step="1" value="10000" required></label>
+        <button class="btn">Create key</button>
+      </form>
+      <div class="made" id="made" hidden>
+        <div class="copyrow">
+          <span class="label">Run this in a terminal to connect Claude Code. The key is shown once.</span>
+          <button type="button" class="btn quiet" id="copy-cmd">Copy</button>
+        </div>
+        <pre id="mcp-cmd"></pre>
       </div>
-      <pre id="mcp-cmd"></pre>
+    </section>
+
+    <section class="card agent" aria-labelledby="break-title">
+      <h3 id="break-title">Try to break it</h3>
+      <p>Both tests send real, signed payments to the person picked in Send sats.</p>
+      <div class="tests">
+        <div class="test">
+          <h4>Overspend</h4>
+          <p>Ten payments of a quarter of your balance, all at the same moment. At most four can go through.</p>
+          <button class="btn quiet" data-test="rush">Send 10 at once</button>
+          <div class="out" id="out-rush"></div>
+        </div>
+        <div class="test">
+          <h4>Impatient app</h4>
+          <p>The amount above, sent 20 times at once with the same reference, the way a flaky connection retries. It should be paid once.</p>
+          <button class="btn quiet" data-test="storm">Retry 20 times</button>
+          <div class="out" id="out-storm"></div>
+        </div>
+      </div>
     </section>
   </div>
 </div>
 
-<script>
+<script type="module">
+import * as keys from "/assets/keys.js";
+
 const $ = (id) => document.getElementById(id);
-const KEY = "sats.walletKey";
 const fmt = (n) => Number(n).toLocaleString("en-US");
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-let me = null;          // my account
-let directory = [];     // everyone, for names
+// Where things are kept. The vault is the words sealed by a passkey (useless
+// without it). Without a passkey, the words stay in this tab's sessionStorage
+// and are gone when the tab closes.
+const VAULT = "sats.vault";
+const TAB = "sats.tabWords";
+
+let wordlist = null;
+let wallet = null;      // { privateKey, publicKey, entropy, token, accountId, name } while unlocked
+let me = null;          // my account, as the API returns it
+let directory = [];
 let price = null;
 
+// ---- Screens -----------------------------------------------------------------
+const screens = ["gate-setup", "gate-remember", "gate-unlock", "gate-words", "app"];
+function show(id) {
+  for (const s of screens) $(s).hidden = s !== id;
+  $("lock").hidden = id !== "app";
+}
+const vault = () => JSON.parse(localStorage.getItem(VAULT) || "null");
+
+// ---- API ---------------------------------------------------------------------
 async function api(method, path, body, idempotencyKey) {
-  const headers = { authorization: `Bearer ${localStorage.getItem(KEY)}` };
+  const headers = { authorization: `Bearer ${wallet.token}` };
   if (body) headers["content-type"] = "application/json";
   if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
   const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => null);
-  if (res.status === 401) signOut("That key is not valid, or it was revoked.");
+  if (res.status === 401) lock();   // the 12-hour session ran out
   return { status: res.status, json };
 }
 
+// Sign in by proving we hold the key: sign a fresh challenge from the server.
+async function signIn(entropy) {
+  const mnemonic = await keys.entropyToMnemonic(entropy, wordlist);
+  const { privateKey, publicKey } = await keys.keyPairFromMnemonic(mnemonic);
+  const { challenge } = await (await fetch("/api/session/challenge")).json();
+  const signature = await keys.sign(privateKey, keys.messages.signIn(challenge));
+  const res = await fetch("/api/session", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ public_key: publicKey, challenge, signature }),
+  });
+  if (res.status !== 200) return false;
+  const { token, account_id, name } = await res.json();
+  wallet = { privateKey, publicKey, entropy, token, accountId: account_id, name };
+  return true;
+}
+
+async function openApp() {
+  show("app");
+  await loadPrice();
+  await refresh();
+  loadKeys();
+}
+
+function lock() {
+  wallet = null; me = null;
+  sessionStorage.removeItem(TAB);
+  // Clear what the last person saw, the one-time agent key above all.
+  $("mcp-cmd").textContent = ""; $("made").hidden = true; $("result").hidden = true;
+  $("out-rush").textContent = ""; $("out-storm").textContent = "";
+  start();
+}
+
+// ---- 1. Setup from a link ----------------------------------------------------
+let setupEntropy = null, setupCode = null, checks = [];
+
+async function startSetup(code) {
+  setupCode = code;
+  setupEntropy = crypto.getRandomValues(new Uint8Array(16));
+  const words = (await keys.entropyToMnemonic(setupEntropy, wordlist)).split(" ");
+  $("words").innerHTML = words.map((w) => `<li>${w}</li>`).join("");
+  // Three different positions to check, in order.
+  checks = [...crypto.getRandomValues(new Uint8Array(12))].map((r, i) => [r, i]).sort((a, b) => a[0] - b[0]).slice(0, 3).map(([, i]) => i).sort((a, b) => a - b);
+  $("confirm").innerHTML = checks.map((i) => `<label class="field"><span>Word ${i + 1}</span><input data-i="${i}" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>`).join("");
+  $("setup-show").hidden = false; $("setup-confirm").hidden = true;
+  show("gate-setup");
+}
+
+$("setup-wrote").addEventListener("click", () => {
+  $("setup-show").hidden = true; $("setup-confirm").hidden = false;
+  $("confirm").querySelector("input").focus();
+});
+$("setup-back").addEventListener("click", () => { $("setup-show").hidden = false; $("setup-confirm").hidden = true; });
+
+$("setup-confirm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const words = (await keys.entropyToMnemonic(setupEntropy, wordlist)).split(" ");
+  const wrong = [...$("confirm").querySelectorAll("input")].filter((inp) => inp.value.trim().toLowerCase() !== words[inp.dataset.i]);
+  if (wrong.length) return ($("setup-err").textContent = `Word ${Number(wrong[0].dataset.i) + 1} doesn't match. Check your list.`);
+
+  const { publicKey } = await keys.keyPairFromMnemonic(words.join(" "));
+  const res = await fetch("/api/setup", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ setup_code: setupCode, public_key: publicKey }),
+  });
+  if (res.status !== 200) {
+    $("setup-err").textContent = "This setup link was already used, or it is not valid. Ask an admin for a new one.";
+    return;
+  }
+  history.replaceState(null, "", "/");   // the code is used up; drop it from the address bar
+  await signIn(setupEntropy);
+  setupEntropy = null;
+  offerPasskey();
+});
+
+// ---- 2. Remember this device -------------------------------------------------
+function offerPasskey() {
+  if (!keys.passkeysAvailable()) return keepInTab();
+  $("remember-err").textContent = "";
+  show("gate-remember");
+}
+
+function keepInTab() {
+  sessionStorage.setItem(TAB, keys.hex(wallet.entropy));
+  openApp();
+}
+
+$("remember-no").addEventListener("click", keepInTab);
+$("remember-yes").addEventListener("click", async () => {
+  try {
+    const credentialId = await keys.createPasskey(wallet.name);
+    if (!credentialId) {
+      $("remember-err").textContent = "This passkey can't seal your words (it has no PRF support). Your wallet stays open in this tab only.";
+      return setTimeout(keepInTab, 2500);
+    }
+    const sealed = await keys.seal(credentialId, wallet.entropy);
+    localStorage.setItem(VAULT, JSON.stringify({ ...sealed, name: wallet.name, publicKey: wallet.publicKey }));
+    openApp();
+  } catch (err) {
+    $("remember-err").textContent = `No passkey was saved (${err.message}). You can try again, or choose Not now.`;
+  }
+});
+
+// ---- 3. Unlock with a passkey ------------------------------------------------
+$("unlock").addEventListener("click", async () => {
+  $("unlock-err").textContent = "";
+  try {
+    const entropy = await keys.unseal(vault());
+    if (await signIn(entropy)) return openApp();
+    $("unlock-err").textContent = "The server doesn't know this wallet any more.";
+  } catch (err) {
+    $("unlock-err").textContent = `Couldn't unlock (${err.message}).`;
+  }
+});
+$("use-words").addEventListener("click", () => show("gate-words"));
+$("forget").addEventListener("click", () => { localStorage.removeItem(VAULT); start(); });
+
+// ---- 4. Open with the 12 words -----------------------------------------------
+$("words-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("words-err").textContent = "";
+  const entropy = await keys.mnemonicToEntropy($("words-in").value, wordlist);
+  if (!entropy) return ($("words-err").textContent = "Those aren't 12 valid words. Check the spelling and the order.");
+  if (!(await signIn(entropy))) return ($("words-err").textContent = "These words don't belong to any wallet here.");
+  $("words-in").value = "";
+  vault()?.publicKey === wallet.publicKey ? openApp() : offerPasskey();
+});
+
+// ---- The wallet ----------------------------------------------------------------
 const nameOf = (id) => {
   const a = directory.find((x) => x.id === id);
   return !a ? `account ${id}` : a.kind === "external" ? "a deposit" : a.name;
 };
 const usd = (sats) => price == null ? "" : (sats * price / 1e8).toLocaleString("en-US", { style: "currency", currency: "USD" });
-
-function signOut(message = "") {
-  localStorage.removeItem(KEY);
-  me = null;
-  $("app").hidden = true; $("signout").hidden = true; $("signin").hidden = false;
-  $("signin-err").textContent = message;
-}
-
-async function signIn(token) {
-  localStorage.setItem(KEY, token);
-  const { status, json } = await api("GET", "/api/accounts");
-  if (status !== 200) return;
-  // The one account whose balance this key may see is its own. An admin key
-  // sees every balance, and belongs in the admin console instead.
-  const mine = json.data.filter((a) => a.balance !== undefined);
-  if (mine.length !== 1) return signOut("That is an admin key. Open the admin console to use it.");
-  $("signin").hidden = true; $("app").hidden = false; $("signout").hidden = false;
-  $("mcp-cmd").textContent =
-    `claude mcp add --transport http sats-ledger ${location.origin}/mcp \\\n  --header "Authorization: Bearer ${token}"`;
-  await loadPrice();
-  render(json.data);
-}
 
 async function refresh() {
   const { status, json } = await api("GET", "/api/accounts");
@@ -216,14 +420,13 @@ async function refresh() {
 function render(accounts) {
   directory = accounts;
   const before = me?.balance;
-  me = accounts.find((a) => a.balance !== undefined);
+  me = accounts.find((a) => a.id === wallet.accountId);
   $("who").textContent = `${me.name}'s balance`;
   $("balance").innerHTML = `${fmt(me.balance)}<small>sats</small>`;
   $("balance-usd").textContent = usd(me.balance) ? `About ${usd(me.balance)}` : "";
   if (before !== undefined && before !== me.balance) {
     $("balance").classList.remove("bump"); void $("balance").offsetWidth; $("balance").classList.add("bump");
   }
-
   const others = accounts.filter((a) => a.kind === "user" && a.id !== me.id);
   const keep = $("to").value;
   $("to").innerHTML = others.length ? others.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")
@@ -236,6 +439,7 @@ function render(accounts) {
 
 async function loadPayments() {
   const { json } = await api("GET", "/api/transfers?limit=200");
+  if (!json) return;
   $("payments").innerHTML = json.data.length ? json.data.map((t) => {
     const inbound = t.to_id === me.id;
     const deposit = !directory.find((a) => a.id === t.from_id && a.kind === "user");
@@ -265,37 +469,108 @@ function updateUsdHint() {
   $("amount-usd").textContent = n > 0 && price ? `About ${usd(n)}` : "";
 }
 
-function show(kind, text) {
+function result(kind, text) {
   const r = $("result");
   r.hidden = false; r.className = `result ${kind}`; r.textContent = text;
 }
 
+// A payment signed with this wallet's key. The signature covers who pays,
+// who is paid, how much and the reference, so none can be changed on the way.
+async function pay(to, amount, reference = crypto.randomUUID()) {
+  const from = wallet.accountId;
+  const signature = await keys.sign(wallet.privateKey, keys.messages.payment(from, to, amount, reference));
+  return api("POST", "/api/transfers", { from_id: from, to_id: to, amount, signature }, reference);
+}
+
 $("send").addEventListener("click", async () => {
   const to = Number($("to").value), amount = Number($("amount").value);
-  if (!(amount > 0) || !Number.isInteger(amount)) return show("bad", "Enter a whole number of sats, more than zero.");
+  if (!(amount > 0) || !Number.isInteger(amount)) return result("bad", "Enter a whole number of sats, more than zero.");
   $("send").disabled = true;
-  const { status, json } = await api("POST", "/api/transfers", { from_id: me.id, to_id: to, amount }, crypto.randomUUID());
+  const { status, json } = await pay(to, amount);
   $("send").disabled = false;
-  if (status === 201) show("good", `Sent ${fmt(amount)} sats to ${nameOf(to)}.`);
-  else if (json?.errors?.detail === "insufficient_funds") show("bad", `You have ${fmt(me.balance)} sats, so ${fmt(amount)} can't be sent.`);
-  else show("bad", "That payment didn't go through. Check the amount and try again.");
+  if (status === 201) result("good", `Sent ${fmt(amount)} sats to ${nameOf(to)}.`);
+  else if (json?.errors?.detail === "insufficient_funds") result("bad", `You have ${fmt(me.balance)} sats, so ${fmt(amount)} can't be sent.`);
+  else result("bad", "That payment didn't go through. Check the amount and try again.");
   refresh();
 });
 $("amount").addEventListener("input", updateUsdHint);
 $("chips").addEventListener("click", (e) => { if (e.target.dataset.v) { $("amount").value = e.target.dataset.v; updateUsdHint(); } });
+$("lock").addEventListener("click", lock);
+
+// ---- Try to break it -----------------------------------------------------------
+const tests = {
+  async rush() {
+    const to = Number($("to").value), amount = Math.floor(me.balance / 4);
+    if (!to || amount < 1) return ($("out-rush").textContent = "You need some sats and someone to pay first.");
+    $("out-rush").textContent = "Sending…";
+    const results = await Promise.all(Array.from({ length: 10 }, () => pay(to, amount)));
+    const ok = results.filter((r) => r.status === 201).length;
+    await refresh();
+    $("out-rush").textContent = `${ok} of 10 went through (${fmt(amount)} sats each), ${10 - ok} refused. Your balance is ${fmt(me.balance)}, never below zero.`;
+  },
+  async storm() {
+    const to = Number($("to").value), amount = Number($("amount").value), reference = crypto.randomUUID();
+    $("out-storm").textContent = "Sending…";
+    const results = await Promise.all(Array.from({ length: 20 }, () => pay(to, amount, reference)));
+    const paid = results.filter((r) => r.status === 201).length, retries = results.filter((r) => r.status === 200).length;
+    await refresh();
+    $("out-storm").textContent = paid === 1 ? `Paid once. The other ${retries} were recognized as retries.` : `Paid ${paid} times.`;
+  },
+};
+document.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", () => tests[b.dataset.test]()));
+
+// ---- Agent keys --------------------------------------------------------------
+async function loadKeys() {
+  const { json } = await api("GET", "/api/agent_keys");
+  if (!json) return;
+  $("keys").innerHTML = json.data.map((k) => `<li>
+      <div><div class="what">${esc(k.name)}</div><div class="when">Up to ${fmt(k.daily_limit)} sats a day, made ${new Date(k.inserted_at).toLocaleDateString()}</div></div>
+      <button type="button" class="btn quiet" data-revoke="${k.id}">Revoke</button></li>`).join("");
+}
+
+// The grant (account, name, limit, a fresh nonce) is signed here, so the
+// server can only make a key its owner actually asked for.
+$("newkey").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("agent-name").value.trim(), limit = Number($("agent-limit").value);
+  const nonce = keys.b64url(crypto.getRandomValues(new Uint8Array(16)));
+  const signature = await keys.sign(wallet.privateKey, keys.messages.grant(wallet.accountId, name, limit, nonce));
+  const { status, json } = await api("POST", "/api/agent_keys", { name, daily_limit: limit, nonce, signature });
+  if (status !== 201) return;
+  $("mcp-cmd").textContent = `claude mcp add --transport http sats-ledger ${location.origin}/mcp \\\n  --header "Authorization: Bearer ${json.token}"`;
+  $("made").hidden = false;
+  loadKeys();
+});
+$("keys").addEventListener("click", async (e) => {
+  const id = e.target.dataset.revoke;
+  if (!id) return;
+  await api("DELETE", `/api/agent_keys/${id}`);
+  loadKeys();
+});
 $("copy-cmd").addEventListener("click", async () => {
   await navigator.clipboard.writeText($("mcp-cmd").textContent);
   $("copy-cmd").textContent = "Copied";
   setTimeout(() => ($("copy-cmd").textContent = "Copy"), 1500);
 });
-$("signin-form").addEventListener("submit", (e) => { e.preventDefault(); signIn($("key").value.trim()); });
-$("signout").addEventListener("click", () => signOut());
 
-const saved = localStorage.getItem(KEY);
-if (saved) signIn(saved); else signOut();
+// ---- Start ---------------------------------------------------------------------
+async function start() {
+  const setup = new URLSearchParams(location.hash.slice(1)).get("setup");
+  if (setup) return startSetup(setup);
+
+  const tabWords = sessionStorage.getItem(TAB);
+  if (tabWords && await signIn(Uint8Array.from(tabWords.match(/../g), (h) => parseInt(h, 16)))) return openApp();
+
+  const v = vault();
+  if (v) { $("unlock-title").textContent = `Welcome back, ${v.name}`; return show("gate-unlock"); }
+  show("gate-words");
+}
+
+wordlist = await keys.loadWordlist();
+start();
 // Payments made elsewhere (by an agent, or another person) show up within seconds.
-setInterval(() => { if (me) refresh(); }, 5000);
-setInterval(() => { if (me) loadPrice(); }, 30000);
+setInterval(() => { if (wallet && !$("app").hidden) refresh(); }, 5000);
+setInterval(() => { if (wallet) loadPrice(); }, 30000);
 </script>
 </body>
 </html>

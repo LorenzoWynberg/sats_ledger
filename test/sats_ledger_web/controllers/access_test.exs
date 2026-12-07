@@ -1,10 +1,13 @@
 defmodule SatsLedgerWeb.AccessTest do
-  @moduledoc "What each kind of API key may and may not do over HTTP."
+  @moduledoc """
+  Who may do what over HTTP: setting up a wallet, signing in, signed payments,
+  admin keys and agent keys.
+  """
   use SatsLedgerWeb.ConnCase, async: true
 
   import SatsLedger.LedgerFixtures
 
-  alias SatsLedger.{Auth, Ledger}
+  alias SatsLedger.{Auth, Ledger, Signing}
 
   setup %{conn: admin} do
     external = external_account_fixture()
@@ -12,22 +15,27 @@ defmodule SatsLedgerWeb.AccessTest do
     bob = account_fixture(%{name: "bob"})
     fund(external, alice, 1_000)
 
-    %{
-      admin: admin,
-      alice_conn: with_key(build_conn(), account_token(alice)),
-      external: external,
-      alice: alice,
-      bob: bob
-    }
+    %{admin: admin, alice_conn: session_conn(alice), external: external, alice: alice, bob: bob}
   end
+
+  defp b64(bytes), do: Base.url_encode64(bytes, padding: false)
 
   defp pay(conn, attrs, key \\ "access-key") do
     conn |> put_req_header("idempotency-key", key) |> post(~p"/api/transfers", attrs)
   end
 
-  describe "without a valid key" do
-    test "every ledger route is 401, the price stays public", ctx do
-      for conn <- [build_conn(), with_key(build_conn(), "sk_not-a-real-key")] do
+  # A payment body signed by the sender's (test) key, as the wallet makes it.
+  defp signed(%{from_id: from, to_id: to, amount: amount} = attrs, key) do
+    Map.put(attrs, :signature, b64(sign(from, Signing.payment_message(from, to, amount, key))))
+  end
+
+  describe "without a valid token" do
+    test "every ledger route is 401; the price and the sign-in steps stay public", ctx do
+      for conn <- [
+            build_conn(),
+            with_key(build_conn(), "sk_not-a-real-key"),
+            with_key(build_conn(), "forged")
+          ] do
         assert json_response(get(conn, ~p"/api/accounts"), 401)
         assert json_response(get(conn, ~p"/api/accounts/#{ctx.alice.id}"), 401)
 
@@ -37,37 +45,34 @@ defmodule SatsLedgerWeb.AccessTest do
                )
 
         refute get(conn, ~p"/api/price").status == 401
+        assert %{"challenge" => _} = json_response(get(conn, ~p"/api/session/challenge"), 200)
       end
 
       assert Ledger.balance(ctx.bob.id) == 0
     end
-
-    test "a revoked key stops working", ctx do
-      {:ok, token, key} = Auth.create_key("to revoke", ctx.alice.id)
-      assert json_response(get(with_key(build_conn(), token), ~p"/api/accounts"), 200)
-
-      :ok = Auth.revoke_key(key.id)
-      assert json_response(get(with_key(build_conn(), token), ~p"/api/accounts"), 401)
-    end
   end
 
-  describe "an account key" do
-    test "sends from its own account", ctx do
-      conn = pay(ctx.alice_conn, %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 300})
-      assert json_response(conn, 201)
+  describe "a wallet (signed-in person)" do
+    test "sends a payment it signed", ctx do
+      attrs = %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 300}
+      assert json_response(pay(ctx.alice_conn, signed(attrs, "p-1"), "p-1"), 201)
       assert Ledger.balance(ctx.bob.id) == 300
     end
 
-    test "cannot send from another account, or deposit", ctx do
-      bob_conn = with_key(build_conn(), account_token(ctx.bob))
+    test "cannot send without a signature, or with one for a different payment", ctx do
+      attrs = %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 300}
 
-      steal = pay(bob_conn, %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 300}, "steal")
-      assert %{"errors" => %{"detail" => "forbidden"}} = json_response(steal, 403)
+      assert %{"errors" => %{"detail" => "invalid_signature"}} =
+               json_response(pay(ctx.alice_conn, attrs, "p-2"), 422)
 
-      mint = pay(bob_conn, %{from_id: ctx.external.id, to_id: ctx.bob.id, amount: 300}, "mint")
-      assert json_response(mint, 403)
+      # Signed for 300, sent for 900.
+      tampered = Map.put(signed(attrs, "p-3"), :amount, 900)
+      assert json_response(pay(ctx.alice_conn, tampered, "p-3"), 422)
 
-      assert {Ledger.balance(ctx.alice.id), Ledger.balance(ctx.bob.id)} == {1_000, 0}
+      # A signature is bound to its idempotency key, so it cannot be reused for another payment.
+      assert json_response(pay(ctx.alice_conn, signed(attrs, "p-4"), "p-5"), 422)
+
+      assert Ledger.balance(ctx.bob.id) == 0
     end
 
     test "sees every name but only its own balance", ctx do
@@ -77,10 +82,11 @@ defmodule SatsLedgerWeb.AccessTest do
       refute Map.has_key?(Enum.find(accounts, &(&1["id"] == ctx.bob.id)), "balance")
     end
 
-    test "cannot read another account or its entries", ctx do
+    test "cannot read another account, create accounts, or get setup codes", ctx do
       assert json_response(get(ctx.alice_conn, ~p"/api/accounts/#{ctx.bob.id}"), 403)
       assert json_response(get(ctx.alice_conn, ~p"/api/accounts/#{ctx.bob.id}/entries"), 403)
-      assert json_response(get(ctx.alice_conn, ~p"/api/accounts/#{ctx.alice.id}"), 200)
+      assert json_response(post(ctx.alice_conn, ~p"/api/accounts", %{name: "eve"}), 403)
+      assert json_response(post(ctx.alice_conn, ~p"/api/accounts/#{ctx.bob.id}/setup_code"), 403)
     end
 
     test "lists only its own transfers, whatever account_id it asks for", ctx do
@@ -90,31 +96,125 @@ defmodule SatsLedgerWeb.AccessTest do
       assert transfers != []
       assert Enum.all?(transfers, &(ctx.alice.id in [&1["from_id"], &1["to_id"]]))
     end
-
-    test "cannot create accounts or issue keys", ctx do
-      assert json_response(post(ctx.alice_conn, ~p"/api/accounts", %{name: "eve"}), 403)
-      assert json_response(post(ctx.alice_conn, ~p"/api/accounts/#{ctx.alice.id}/keys"), 403)
-    end
   end
 
   describe "an admin key" do
-    test "deposits and issues an account key that works", ctx do
+    test "deposits", ctx do
       deposit = pay(ctx.admin, %{from_id: ctx.external.id, to_id: ctx.bob.id, amount: 50})
       assert json_response(deposit, 201)
-
-      conn = post(ctx.admin, ~p"/api/accounts/#{ctx.bob.id}/keys", %{name: "bob's phone"})
-      assert %{"token" => "sk_" <> _ = token, "account_id" => bob_id} = json_response(conn, 201)
-      assert bob_id == ctx.bob.id
-
-      bob_conn = with_key(build_conn(), token)
-
-      assert %{"balance" => 50} =
-               json_response(get(bob_conn, ~p"/api/accounts/#{ctx.bob.id}"), 200)
+      assert Ledger.balance(ctx.bob.id) == 50
     end
 
-    test "cannot issue a key for the external account", ctx do
-      conn = post(ctx.admin, ~p"/api/accounts/#{ctx.external.id}/keys")
-      assert %{"errors" => %{"detail" => "not_a_user_account"}} = json_response(conn, 422)
+    test "cannot send from anyone's account", ctx do
+      conn = pay(ctx.admin, %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 50})
+      assert %{"errors" => %{"detail" => "forbidden"}} = json_response(conn, 403)
+      assert Ledger.balance(ctx.alice.id) == 1_000
+    end
+  end
+
+  describe "setting up a wallet and signing in" do
+    test "a setup code registers the person's key once; then they sign in by signature", ctx do
+      %{"id" => id} = json_response(post(ctx.admin, ~p"/api/accounts", %{name: "carol"}), 201)
+
+      %{"setup_code" => code} =
+        json_response(post(ctx.admin, ~p"/api/accounts/#{id}/setup_code"), 201)
+
+      {public_key, private_key} = :crypto.generate_key(:eddsa, :ed25519)
+      body = %{setup_code: code, public_key: b64(public_key)}
+
+      assert %{"account_id" => ^id} = json_response(post(build_conn(), ~p"/api/setup", body), 200)
+
+      # The code is used up, and no new one can be issued: no one can swap the key.
+      assert json_response(post(build_conn(), ~p"/api/setup", body), 422)
+      assert json_response(post(ctx.admin, ~p"/api/accounts/#{id}/setup_code"), 409)
+
+      %{"challenge" => challenge} =
+        json_response(get(build_conn(), ~p"/api/session/challenge"), 200)
+
+      sig =
+        :crypto.sign(:eddsa, :none, Signing.sign_in_message(challenge), [private_key, :ed25519])
+
+      sign_in = %{public_key: b64(public_key), challenge: challenge, signature: b64(sig)}
+      %{"token" => token} = json_response(post(build_conn(), ~p"/api/session", sign_in), 200)
+
+      assert %{"name" => "carol", "balance" => 0} =
+               json_response(get(with_key(build_conn(), token), ~p"/api/accounts/#{id}"), 200)
+    end
+
+    test "signing in fails with the wrong key or a challenge the server did not issue", ctx do
+      %{"challenge" => challenge} =
+        json_response(get(build_conn(), ~p"/api/session/challenge"), 200)
+
+      {_public_key, private_key} = :crypto.generate_key(:eddsa, :ed25519)
+      {alice_public, _} = key_pair(ctx.alice.id)
+
+      wrong_key =
+        :crypto.sign(:eddsa, :none, Signing.sign_in_message(challenge), [private_key, :ed25519])
+
+      body = %{public_key: b64(alice_public), challenge: challenge, signature: b64(wrong_key)}
+      assert json_response(post(build_conn(), ~p"/api/session", body), 401)
+
+      made_up = "not-a-server-challenge"
+      sig = sign(ctx.alice.id, Signing.sign_in_message(made_up))
+      body = %{public_key: b64(alice_public), challenge: made_up, signature: b64(sig)}
+      assert json_response(post(build_conn(), ~p"/api/session", body), 401)
+    end
+  end
+
+  describe "agent keys" do
+    defp grant(account, name, limit) do
+      nonce = b64(:crypto.strong_rand_bytes(16))
+      sig = sign(account.id, Signing.grant_message(account.id, name, limit, nonce))
+      %{name: name, daily_limit: limit, nonce: nonce, signature: b64(sig)}
+    end
+
+    test "the owner's wallet creates one with a signed limit; the agent spends within it", ctx do
+      conn = post(ctx.alice_conn, ~p"/api/agent_keys", grant(ctx.alice, "claude", 500))
+      assert %{"token" => "sk_" <> _ = token, "daily_limit" => 500} = json_response(conn, 201)
+      agent = with_key(build_conn(), token)
+
+      assert json_response(
+               pay(agent, %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 400}, "a-1"),
+               201
+             )
+
+      over = pay(agent, %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 101}, "a-2")
+      assert %{"errors" => %{"detail" => "daily_limit_exceeded"}} = json_response(over, 422)
+
+      assert Ledger.balance(ctx.bob.id) == 400
+    end
+
+    test "a grant the owner did not sign is refused, and only a wallet may create one", ctx do
+      forged = %{grant(ctx.alice, "claude", 500) | daily_limit: 5_000_000}
+      assert json_response(post(ctx.alice_conn, ~p"/api/agent_keys", forged), 422)
+
+      assert json_response(post(ctx.admin, ~p"/api/agent_keys", grant(ctx.alice, "x", 1)), 403)
+
+      assert json_response(
+               post(agent_conn(ctx.alice), ~p"/api/agent_keys", grant(ctx.alice, "x", 1)),
+               403
+             )
+    end
+
+    test "an agent cannot send from another account", ctx do
+      agent = agent_conn(ctx.bob)
+      conn = pay(agent, %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 1})
+      assert json_response(conn, 403)
+      assert Ledger.balance(ctx.alice.id) == 1_000
+    end
+
+    test "the owner lists and revokes them; a revoked key stops working", ctx do
+      {token, key} = agent_key_fixture(ctx.alice)
+
+      %{"data" => [%{"id" => id}]} = json_response(get(ctx.alice_conn, ~p"/api/agent_keys"), 200)
+      assert id == key.id
+
+      # Someone else's wallet cannot revoke it.
+      assert json_response(delete(session_conn(ctx.bob), ~p"/api/agent_keys/#{key.id}"), 404)
+
+      assert response(delete(ctx.alice_conn, ~p"/api/agent_keys/#{key.id}"), 204)
+      assert json_response(get(with_key(build_conn(), token), ~p"/api/accounts"), 401)
+      assert Auth.list_agent_keys(ctx.alice.id) == []
     end
   end
 end

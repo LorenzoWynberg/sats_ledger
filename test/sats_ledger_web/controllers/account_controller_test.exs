@@ -7,7 +7,7 @@ defmodule SatsLedgerWeb.AccountControllerTest do
     test "creates a user account with a zero balance", %{conn: conn} do
       conn = post(conn, ~p"/api/accounts", %{name: "alice", kind: "external"})
 
-      assert %{"id" => id, "name" => "alice", "kind" => "user", "balance" => 0} =
+      assert %{"id" => id, "name" => "alice", "kind" => "user", "balance" => 0, "set_up" => false} =
                json_response(conn, 201)
 
       assert is_integer(id)
@@ -33,10 +33,23 @@ defmodule SatsLedgerWeb.AccountControllerTest do
                  "id" => external.id,
                  "name" => "external",
                  "kind" => "external",
-                 "balance" => -500
+                 "balance" => -500,
+                 "set_up" => false
                },
-               %{"id" => alice.id, "name" => "alice", "kind" => "user", "balance" => 500},
-               %{"id" => bob.id, "name" => "bob", "kind" => "user", "balance" => 0}
+               %{
+                 "id" => alice.id,
+                 "name" => "alice",
+                 "kind" => "user",
+                 "balance" => 500,
+                 "set_up" => true
+               },
+               %{
+                 "id" => bob.id,
+                 "name" => "bob",
+                 "kind" => "user",
+                 "balance" => 0,
+                 "set_up" => true
+               }
              ]
     end
   end
@@ -52,7 +65,8 @@ defmodule SatsLedgerWeb.AccountControllerTest do
                "id" => account.id,
                "name" => "alice",
                "kind" => "user",
-               "balance" => 2_100_000_000_000_000
+               "balance" => 2_100_000_000_000_000,
+               "set_up" => true
              }
     end
 

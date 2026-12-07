@@ -2,11 +2,12 @@ defmodule SatsLedgerWeb.MCP.Tools do
   @moduledoc """
   The ledger operations an AI agent can call over MCP, and what each returns.
 
-  An agent connects with an account key, so every tool acts for that one
+  An agent connects with an agent key, which the account's owner made in
+  their wallet with a daily limit they signed. Every tool acts for that one
   account: it sees that account's balance and payments, and `send` moves sats
-  out of it and nowhere else. There is no tool to choose the sender, so an
-  agent cannot spend anyone else's sats, and none that deposits or creates
-  accounts: those need an admin key and stay with the HTTP API.
+  out of it, within the limit, and nowhere else. There is no tool to choose
+  the sender, so an agent cannot spend anyone else's sats, and none that
+  deposits or creates accounts.
 
   `send` requires an `idempotency_key`. Agents retry (a timeout, a re-planned
   step), and a retry with the same key returns the original payment instead of
@@ -30,7 +31,8 @@ defmodule SatsLedgerWeb.MCP.Tools do
   @tools [
     %{
       name: "my_account",
-      description: "Your account: its id, name and balance in sats (integers, never floats).",
+      description:
+        "Your account: its id, name and balance in sats (integers, never floats), and how much of today's spending limit is left.",
       inputSchema: %{type: "object", properties: %{}},
       annotations: %{readOnlyHint: true}
     },
@@ -61,7 +63,7 @@ defmodule SatsLedgerWeb.MCP.Tools do
       name: "send",
       description: """
       Send sats from your account to another account. Fails if you do not have
-      enough. Pick a new idempotency_key for each new payment, and reuse the
+      enough, or if it would pass the daily limit your owner set. Pick a new idempotency_key for each new payment, and reuse the
       SAME key when retrying one: a retry then returns the original payment
       instead of paying twice. Reusing a key for a different payment is an error.
       """,
@@ -91,9 +93,22 @@ defmodule SatsLedgerWeb.MCP.Tools do
   can read them and correct itself.
   """
   @spec call(String.t(), map(), ApiKey.t()) :: {:ok, map()} | {:error, atom() | map()}
-  def call("my_account", _args, %ApiKey{account_id: id}) do
+  def call("my_account", _args, %ApiKey{account_id: id} = key) do
     {:ok, account} = Ledger.get_account(id)
-    {:ok, AccountJSON.show(%{account: account, balance: Ledger.balance(id)})}
+    spent = Ledger.spent_today(key.id)
+
+    limit = %{
+      limit: key.daily_limit,
+      spent_today: spent,
+      left_today: max(key.daily_limit - spent, 0)
+    }
+
+    {:ok,
+     Map.put(
+       AccountJSON.show(%{account: account, balance: Ledger.balance(id)}),
+       :daily_limit,
+       limit
+     )}
   end
 
   def call("my_payments", args, %ApiKey{account_id: id}) do
@@ -119,11 +134,11 @@ defmodule SatsLedgerWeb.MCP.Tools do
   end
 
   # The sender is always the key's own account: it is not an argument.
-  def call("send", args, %ApiKey{account_id: id}) do
+  def call("send", args, %ApiKey{account_id: id} = api_key) do
     attrs = %{from_id: id, to_id: args["to_id"], amount: args["amount"]}
 
     with {:ok, key} <- idempotency_key(args["idempotency_key"]) do
-      case Ledger.transfer(attrs, key) do
+      case Ledger.transfer(attrs, key, {:agent, api_key}) do
         {:ok, transfer} ->
           {:ok, Map.put(TransferJSON.show(%{transfer: transfer}), :replayed, transfer.replayed)}
 

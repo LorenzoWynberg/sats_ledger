@@ -1,20 +1,19 @@
 defmodule SatsLedgerWeb.TransferController do
   use SatsLedgerWeb, :controller
 
-  alias SatsLedger.{Auth, Ledger}
+  alias SatsLedger.{Auth, Ledger, Signing}
 
   # Any `{:error, _}` an action returns is rendered by the FallbackController.
   action_fallback SatsLedgerWeb.FallbackController
 
   # Every transfer, or with `account_id` only those into or out of that
-  # account (an unknown account is a 404, as for entries). An account key
-  # always gets its own account's transfers only.
+  # account (an unknown account is a 404, as for entries). Anyone but an admin
+  # always gets their own account's transfers only.
   def index(conn, params) do
-    key = conn.assigns.api_key
-    account_id = if Auth.admin?(key), do: params["account_id"], else: key.account_id
+    principal = conn.assigns.principal
+    account_id = Auth.account_id(principal) || params["account_id"]
 
-    with :ok <- Auth.authorize_account(key, account_id || key.account_id),
-         {:ok, opts} <- account_filter(account_id) do
+    with {:ok, opts} <- account_filter(account_id) do
       transfers =
         Ledger.list_transfers([limit: SatsLedgerWeb.Limit.parse(params["limit"])] ++ opts)
 
@@ -31,19 +30,31 @@ defmodule SatsLedgerWeb.TransferController do
   def create(conn, params) do
     attrs = %{from_id: params["from_id"], to_id: params["to_id"], amount: params["amount"]}
 
-    # An account key may only send from its own account. Deposits (sending
-    # from the external account) therefore need an admin key.
-    with :ok <- Auth.authorize_account(conn.assigns.api_key, attrs.from_id),
+    with {:ok, authorization} <- authorization(conn.assigns.principal, params),
          {:ok, key} <- idempotency_key(conn),
-         {:ok, transfer} <- Ledger.transfer(attrs, key) do
+         {:ok, transfer} <- Ledger.transfer(attrs, key, authorization) do
       # 201 for a new transfer; 200 when the key was already used for this
       # same request (same sender, receiver and amount) and the stored
       # transfer is returned unchanged. A different request under a used key
-      # never gets here: Ledger.transfer/2 returns :idempotency_conflict,
+      # never gets here: Ledger.transfer/3 returns :idempotency_conflict,
       # which the FallbackController renders as 422.
       conn
       |> put_status(if transfer.replayed, do: :ok, else: :created)
       |> render(:show, transfer: transfer)
+    end
+  end
+
+  # What lets this caller move the sats; Ledger.transfer/3 checks it.
+  #   admin:   deposits only (from the external account)
+  #   wallet:  the owner's signature of this payment, in "signature"
+  #   agent:   its key, within the limit the owner granted
+  defp authorization({:admin, _key}, _params), do: {:ok, :deposit}
+  defp authorization({:agent, key}, _params), do: {:ok, {:agent, key}}
+
+  defp authorization({:session, _account_id}, params) do
+    case Signing.decode(params["signature"]) do
+      {:ok, sig} -> {:ok, {:signature, sig}}
+      :error -> {:error, :invalid_signature}
     end
   end
 

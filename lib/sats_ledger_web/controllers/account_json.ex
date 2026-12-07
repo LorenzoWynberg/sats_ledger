@@ -17,6 +17,12 @@ defmodule SatsLedgerWeb.AccountJSON do
   separately because it is computed from the entries, never stored on the row.
   """
   def show(%{account: %Account{} = account, balance: balance}) do
-    %{id: account.id, name: account.name, kind: account.kind, balance: balance}
+    %{
+      id: account.id,
+      name: account.name,
+      kind: account.kind,
+      balance: balance,
+      set_up: account.public_key != nil
+    }
   end
 end

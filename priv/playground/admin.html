@@ -150,20 +150,6 @@
   .result.badr { background: #f8e7e4; color: #7c2418; }
   .result button { margin-top: 10px; }
 
-  /* Try to break it */
-  .break { margin-top: 40px; }
-  .break > p { color: var(--muted); margin: -6px 0 16px; max-width: 70ch; }
-  .tests { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
-  /* Subgrid lines up the title, text, button and result rows across all three cards. */
-  .test {
-    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px;
-    display: grid; grid-row: span 4; grid-template-rows: subgrid; gap: 10px; align-content: start;
-  }
-  .test h4 { margin: 0; font-size: 17px; }
-  .test p { margin: 0; color: var(--muted); font-size: 15px; }
-  .test .out { font-size: 15px; color: var(--ink); min-height: 0; }
-  .test .out strong { color: var(--in); }
-
   /* Under the hood */
   details { margin-top: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 18px; }
   summary { cursor: pointer; font-weight: 600; }
@@ -213,7 +199,7 @@
 
   <section class="signin" id="signin" hidden>
     <h2>Admin sign in</h2>
-    <p>Paste an admin key. To make one, run <code>mix sats.key admin "your name"</code> in the project folder.</p>
+    <p>Paste an admin key. To make one, run <code>mix sats.key admin "your name"</code> in the project folder. Admins add people and deposit sats; only each person can spend their own.</p>
     <form id="signin-form">
       <label for="admin-key" class="sr-only">Admin key</label>
       <input id="admin-key" placeholder="sk_…" autocomplete="off" required>
@@ -247,10 +233,9 @@
     </main>
 
     <aside class="send" aria-labelledby="send-title">
-      <h3 id="send-title">Send sats</h3>
-      <label class="field"><span>From</span><select id="from"></select></label>
+      <h3 id="send-title">Add sats</h3>
+      <p class="hint" style="margin:-6px 0 14px">A deposit from the outside world. Moving sats between people is up to them: each payment needs the sender's signature from their own wallet, which an admin cannot make.</p>
       <label class="field"><span>To</span><select id="to"></select></label>
-      <button type="button" class="swap" id="swap">Swap from and to</button>
       <div class="field" style="margin-top:14px">
         <label for="amount"><span style="font-weight:600;font-size:15px">Amount</span></label>
         <div class="amount"><input id="amount" type="number" inputmode="numeric" min="1" step="1" value="10000"><em>sats</em></div>
@@ -262,35 +247,11 @@
           <button type="button" data-v="1000000">1,000,000</button>
         </div>
       </div>
-      <button class="btn primary" id="send">Send</button>
+      <button class="btn primary" id="send">Add sats</button>
       <div class="result" id="result" role="status"></div>
     </aside>
   </div>
 
-  <section class="break" aria-labelledby="break-title">
-    <h3 id="break-title">Try to break it</h3>
-    <p>Each test sends many payments at the same moment between the two people picked in Send sats. A ledger that got this wrong would pay twice, let someone go below zero, or lose sats.</p>
-    <div class="tests">
-      <div class="test">
-        <h4>Rush of payments</h4>
-        <p>50 payments of the amount above, all at once, from one person to the other.</p>
-        <button class="btn quiet" data-test="rush">Send 50 at once</button>
-        <div class="out" id="out-rush"></div>
-      </div>
-      <div class="test">
-        <h4>Back and forth</h4>
-        <p>50 payments at once, half each way. Done carelessly, two payments wait on each other forever.</p>
-        <button class="btn quiet" data-test="pingpong">Send 50 both ways</button>
-        <div class="out" id="out-pingpong"></div>
-      </div>
-      <div class="test">
-        <h4>Impatient app</h4>
-        <p>The same payment sent 20 times at once, the way a flaky connection retries. It should be paid once.</p>
-        <button class="btn quiet" data-test="storm">Retry 20 times</button>
-        <div class="out" id="out-storm"></div>
-      </div>
-    </div>
-  </section>
 
   <details>
     <summary>Under the hood <span>(every request this page sent to the API)</span></summary>
@@ -299,16 +260,16 @@
   </div>
 
   <dialog id="key-dialog" aria-labelledby="key-title">
-    <h3 id="key-title">Key for</h3>
-    <p>This key lets its holder see this person's balance and send from their account, and nothing else. It is shown once: copy it now.</p>
+    <h3 id="key-title">Setup link for</h3>
+    <p>Send this link to the person. Opening it makes their 12 words and their key, in their own browser; the server only ever learns the public key. It works once, and once used no one, admins included, can change the key.</p>
     <div class="token">
-      <label for="key-token" class="sr-only">New key</label>
+      <label for="key-token" class="sr-only">Setup link</label>
       <input id="key-token" readonly>
       <button type="button" class="btn quiet" id="key-copy">Copy</button>
     </div>
     <div class="dialog-actions">
       <button type="button" class="btn quiet" id="key-close">Done</button>
-      <button type="button" class="btn" id="key-open">Open their wallet</button>
+      <button type="button" class="btn" id="key-open">Open it here</button>
     </div>
   </dialog>
 </div>
@@ -350,12 +311,12 @@ function signOut(message = "") {
 }
 
 async function signIn(token) {
-  // A key's kind is not in the token, so ask the API: only an admin may list
-  // every balance. An account key gets its own balance only.
+  // A token's kind is not in it, so ask the API: only an admin may list every
+  // balance. A wallet session or an agent key sees its own balance only.
   const res = await fetch("/api/accounts", { headers: { authorization: `Bearer ${token}` } });
   if (res.status !== 200) return signOut("That key is not valid, or it was revoked.");
   const { data } = await res.json();
-  if (data.some((a) => a.balance === undefined)) return signOut("That is an account key. Use it in the wallet; the admin console needs an admin key.");
+  if (data.some((a) => a.balance === undefined)) return signOut("That is an agent key. The admin console needs an admin key.");
   localStorage.setItem(ADMIN_KEY, token);
   $("signin").hidden = true; $("app").hidden = false; $("signout").hidden = false;
   loadPrice().then(refresh);
@@ -421,7 +382,8 @@ function renderPeople(before) {
       <div class="usd">${usd(p.balance) || "&nbsp;"}</div>
       <div class="actions">
         <button type="button" class="add" data-add="${p.id}">Add sats</button>
-        <button type="button" class="add" data-key="${p.id}">Issue key</button>
+        ${p.set_up ? `<span class="add" style="cursor:default;opacity:.7">Wallet set up</span>`
+                   : `<button type="button" class="add" data-key="${p.id}">Setup link</button>`}
       </div>
     </div>`).join("");
 
@@ -462,18 +424,9 @@ function countUp(el, from, to) {
 }
 
 function renderSelects() {
-  const opts = people().map((p) => `<option value="${p.id}">${esc(p.name)} (${fmt(p.balance)} sats)</option>`).join("");
-  const ext = outside();
-  const keep = (sel, html) => { const v = sel.value; sel.innerHTML = html; if (v && [...sel.options].some((o) => o.value === v)) sel.value = v; };
-  const firstFill = !$("from").options.length;
-  keep($("from"), (ext ? `<option value="${ext.id}">Outside world (deposit)</option>` : "") + opts);
-  // Start on a payment between people; deposits are one click away via Add sats.
-  if (firstFill && people().length) $("from").value = people()[0].id;
-  keep($("to"), opts);
-  if ($("from").value === $("to").value) {
-    const other = people().find((p) => String(p.id) !== $("from").value);
-    if (other) $("to").value = other.id;
-  }
+  const v = $("to").value;
+  $("to").innerHTML = people().map((p) => `<option value="${p.id}">${esc(p.name)} (${fmt(p.balance)} sats)</option>`).join("");
+  if (v && [...$("to").options].some((o) => o.value === v)) $("to").value = v;
   updateUsdHint();
 }
 
@@ -539,7 +492,7 @@ function explain(status, json, body) {
     const from = byId(body.from_id);
     return `${from.name} only has ${fmt(from.balance)} sats, so ${fmt(body.amount)} can't be sent. Balances never go below zero.`;
   }
-  if (detail === "same_account") return "Pick two different people.";
+  if (detail === "forbidden") return "Admins can only add sats. Payments between people are signed in their wallets.";
   if (detail === "not_found") return "One of these accounts doesn't exist.";
   if (detail === "idempotency_conflict") return "That payment reference was already used for a different payment, so this one was refused.";
   if (err?.amount) return "Enter a whole number of sats, more than zero.";
@@ -555,7 +508,8 @@ function showResult(kind, html, extra) {
 }
 
 async function send() {
-  const body = { from_id: Number($("from").value), to_id: Number($("to").value), amount: Number($("amount").value) };
+  if (!outside()) return showResult("badr", "There is no outside-world account yet: run mix run priv/repo/seeds.exs.");
+  const body = { from_id: outside().id, to_id: Number($("to").value), amount: Number($("amount").value) };
   const key = newKey();
   $("send").disabled = true;
   const { status, json } = await api("POST", "/api/transfers", body, key);
@@ -565,12 +519,10 @@ async function send() {
     lastSend = { body, key };
     const again = document.createElement("button");
     again.className = "btn quiet";
-    again.textContent = "Send the same payment again";
+    again.textContent = "Send the same deposit again";
     again.title = "Simulates an app retrying after a timeout";
     again.onclick = sendAgain;
-    const verb = byId(body.from_id)?.kind === "external" ? `Added ${fmt(body.amount)} sats to ${esc(nameOf(body.to_id))}.`
-      : `Sent ${fmt(body.amount)} sats from ${esc(nameOf(body.from_id))} to ${esc(nameOf(body.to_id))}.`;
-    showResult("good", verb + `<br><span style="opacity:.8">Payment #${json.id}. What if the app retried it?</span><br>`, again);
+    showResult("good", `Added ${fmt(body.amount)} sats to ${esc(nameOf(body.to_id))}.<br><span style="opacity:.8">Payment #${json.id}. What if the app retried it?</span><br>`, again);
   } else {
     showResult("badr", esc(explain(status, json, body)));
   }
@@ -588,59 +540,6 @@ async function sendAgain() {
   await refresh();
 }
 
-// ---- Try to break it -----------------------------------------------------
-async function burst(name, count, makeRequest) {
-  const buttons = document.querySelectorAll("[data-test]");
-  buttons.forEach((b) => (b.disabled = true));
-  const out = $(`out-${name}`);
-  out.textContent = "Sending…";
-  const t0 = performance.now();
-  const results = await Promise.all(Array.from({ length: count }, (_, i) => {
-    const { body, key } = makeRequest(i);
-    return api("POST", "/api/transfers", body, key);
-  }));
-  const ms = Math.round(performance.now() - t0);
-  await refresh();
-  buttons.forEach((b) => (b.disabled = false));
-  return { results, ms, count: (s) => results.filter((r) => r.status === s).length };
-}
-
-const pair = () => ({ from_id: Number($("from").value), to_id: Number($("to").value), amount: Number($("amount").value) });
-
-function allGood() {
-  const deposited = outside() ? -outside().balance : 0;
-  const held = people().reduce((s, p) => s + p.balance, 0);
-  const negative = people().some((p) => p.balance < 0);
-  return !negative && deposited === held
-    ? "<strong>✓ Nobody below zero, every sat accounted for.</strong>"
-    : "✗ Something is off: check the bar above.";
-}
-
-const tests = {
-  async rush() {
-    const body = pair();
-    const r = await burst("rush", 50, () => ({ body, key: newKey() }));
-    const refused = r.results.filter((x) => x.json?.errors?.detail === "insufficient_funds").length;
-    $("out-rush").innerHTML = `${r.count(201)} went through, ${refused} refused for lack of sats, in ${r.ms} ms. ${allGood()}`;
-  },
-  async pingpong() {
-    const b = pair();
-    const r = await burst("pingpong", 50, (i) => ({
-      body: i % 2 ? { ...b, from_id: b.to_id, to_id: b.from_id } : b, key: newKey(),
-    }));
-    const failed = r.results.filter((x) => x.status >= 500).length;
-    $("out-pingpong").innerHTML = `${r.count(201)} went through, ${50 - r.count(201) - failed} refused for lack of sats, ${failed} stuck, in ${r.ms} ms. ${allGood()}`;
-  },
-  async storm() {
-    const body = pair(), key = newKey();
-    const r = await burst("storm", 20, () => ({ body, key }));
-    const paid = r.count(201);
-    $("out-storm").innerHTML = paid === 1
-      ? `Paid once. The other ${r.count(200)} were recognized as retries, in ${r.ms} ms. ${allGood()}`
-      : paid === 0 ? `Not paid: ${esc(explain(r.results[0].status, r.results[0].json, body))}`
-      : `✗ Paid ${paid} times.`;
-  },
-};
 
 // ---- Events ------------------------------------------------------------------
 $("people").addEventListener("click", (e) => {
@@ -648,10 +547,9 @@ $("people").addEventListener("click", (e) => {
   if (issue) return issueKey(Number(issue.dataset.key));
   const add = e.target.closest("[data-add]");
   if (add) {
-    if (outside()) $("from").value = outside().id;
     $("to").value = add.dataset.add;
     $("amount").focus(); $("amount").select();
-    showResult("info", `Adding sats to ${esc(nameOf(add.dataset.add))} from the outside world. Choose an amount and press Send.`);
+    showResult("info", `Adding sats to ${esc(nameOf(add.dataset.add))} from the outside world. Choose an amount and press Add sats.`);
     return;
   }
   const card = e.target.closest(".person");
@@ -666,38 +564,33 @@ $("people").addEventListener("submit", async (e) => {
   const name = $("new-name").value.trim();
   if (!name) return;
   const { status, json } = await api("POST", "/api/accounts", { name });
-  if (status === 201) showResult("good", `Added ${esc(json.name)}. Use Add sats on their card to give them some.`);
+  if (status === 201) {
+    showResult("good", `Added ${esc(json.name)}.`);
+    await refresh();
+    return issueKey(json.id);
+  }
   else showResult("badr", esc(explain(status, json, {})));
   await refresh();
   $("new-name")?.focus();
 });
 $("send").addEventListener("click", send);
 $("show-all").addEventListener("click", () => loadHistory(null));
-$("swap").addEventListener("click", () => {
-  const f = $("from").value, t = $("to").value;
-  if (!byId(t) || byId(f)?.kind === "external") return;
-  $("from").value = t; $("to").value = f;
-});
 $("amount").addEventListener("input", updateUsdHint);
 $("chips").addEventListener("click", (e) => {
   const v = e.target.dataset.v;
   if (v) { $("amount").value = v; updateUsdHint(); }
 });
-document.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", () => tests[b.dataset.test]()));
 
-// ---- Keys --------------------------------------------------------------------
+// ---- Setup links -------------------------------------------------------------
+// The code goes after "#", so it never reaches the server in a request line
+// or its logs: the wallet page reads it in the browser and posts it once.
 async function issueKey(id) {
-  const name = `${nameOf(id)}'s key (issued ${new Date().toLocaleDateString()})`;
-  const { status, json } = await api("POST", `/api/accounts/${id}/keys`, { name });
-  if (status !== 201) return showResult("badr", "Could not issue a key.");
-  $("key-title").textContent = `Key for ${nameOf(id)}`;
-  $("key-token").value = json.token;
-  $("key-open").onclick = () => {
-    // Same site, so the wallet reads this from the browser's storage; the key
-    // never goes in a URL, where it would end up in history and logs.
-    localStorage.setItem("sats.walletKey", json.token);
-    window.open("/", "_blank");
-  };
+  const { status, json } = await api("POST", `/api/accounts/${id}/setup_code`);
+  if (status !== 201) return showResult("badr", "Could not make a setup link: this wallet may already be set up.");
+  const link = `${location.origin}/#setup=${json.setup_code}`;
+  $("key-title").textContent = `Setup link for ${nameOf(id)}`;
+  $("key-token").value = link;
+  $("key-open").onclick = () => window.open(link, "_blank");
   $("key-dialog").showModal();
   $("key-token").select();
 }

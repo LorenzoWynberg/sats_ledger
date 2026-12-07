@@ -5,7 +5,7 @@ defmodule SatsLedgerWeb.MCPControllerTest do
 
   alias SatsLedger.Ledger
 
-  # Every test speaks MCP as alice's agent: with a key for alice's account.
+  # Every test speaks MCP as alice's agent: with an agent key alice granted.
   setup %{conn: conn} do
     external = external_account_fixture()
     alice = account_fixture(%{name: "alice"})
@@ -14,7 +14,7 @@ defmodule SatsLedgerWeb.MCPControllerTest do
 
     %{
       admin: conn,
-      conn: with_key(build_conn(), account_token(alice)),
+      conn: agent_conn(alice),
       external: external,
       alice: alice,
       bob: bob
@@ -40,9 +40,11 @@ defmodule SatsLedgerWeb.MCPControllerTest do
       assert Ledger.balance(alice.id) == 1_000
     end
 
-    test "refuses an admin key: an agent acts for one account", %{admin: admin} do
-      conn = post(admin, ~p"/mcp", %{jsonrpc: "2.0", id: 1, method: "ping"})
-      assert %{"error" => "MCP needs an account key, not an admin key"} = json_response(conn, 403)
+    test "refuses an admin key or a wallet session: only agent keys", ctx do
+      for conn <- [ctx.admin, session_conn(ctx.alice)] do
+        conn = post(conn, ~p"/mcp", %{jsonrpc: "2.0", id: 1, method: "ping"})
+        assert %{"error" => "MCP needs an agent key"} = json_response(conn, 403)
+      end
     end
 
     test "refuses a browser request from another site", %{conn: conn} do
@@ -76,19 +78,33 @@ defmodule SatsLedgerWeb.MCPControllerTest do
     refute Map.has_key?(send_tool["inputSchema"]["properties"], "from_id")
   end
 
-  test "my_account is the key's own account", %{conn: conn, alice: alice} do
-    assert %{"structuredContent" => %{"id" => id, "balance" => 1_000}} =
-             call_tool(conn, "my_account", %{})
+  test "my_account is the key's own account, with what is left of today's limit", ctx do
+    conn = agent_conn(ctx.alice, 700)
+    call_tool(conn, "send", %{to_id: ctx.bob.id, amount: 200, idempotency_key: "lim-0"})
 
-    assert id == alice.id
+    assert %{
+             "structuredContent" => %{
+               "id" => id,
+               "balance" => 800,
+               "daily_limit" => %{"limit" => 700, "spent_today" => 200, "left_today" => 500}
+             }
+           } = call_tool(conn, "my_account", %{})
+
+    assert id == ctx.alice.id
   end
 
   test "list_accounts shows only the caller's balance, and no external account", ctx do
     %{"structuredContent" => %{"data" => accounts}} = call_tool(ctx.conn, "list_accounts", %{})
 
     assert accounts == [
-             %{"id" => ctx.alice.id, "name" => "alice", "kind" => "user", "balance" => 1_000},
-             %{"id" => ctx.bob.id, "name" => "bob", "kind" => "user"}
+             %{
+               "id" => ctx.alice.id,
+               "name" => "alice",
+               "kind" => "user",
+               "balance" => 1_000,
+               "set_up" => true
+             },
+             %{"id" => ctx.bob.id, "name" => "bob", "kind" => "user", "set_up" => true}
            ]
   end
 
@@ -115,7 +131,7 @@ defmodule SatsLedgerWeb.MCPControllerTest do
     end
 
     test "ignores a from_id smuggled into the arguments", ctx do
-      bob_conn = with_key(build_conn(), account_token(ctx.bob))
+      bob_conn = agent_conn(ctx.bob)
 
       result =
         call_tool(bob_conn, "send", %{
@@ -141,6 +157,21 @@ defmodule SatsLedgerWeb.MCPControllerTest do
 
       assert [%{"type" => "text", "text" => text}] = result["content"]
       assert text =~ "insufficient_funds"
+    end
+
+    test "stops at the daily limit the owner signed", ctx do
+      conn = agent_conn(ctx.alice, 500)
+      ok = call_tool(conn, "send", %{to_id: ctx.bob.id, amount: 500, idempotency_key: "d-1"})
+      assert ok["isError"] == false
+
+      over = call_tool(conn, "send", %{to_id: ctx.bob.id, amount: 1, idempotency_key: "d-2"})
+
+      assert %{"isError" => true, "structuredContent" => %{"error" => "daily_limit_exceeded"}} =
+               over
+
+      # A retry of the payment already made is still answered: it is not new spending.
+      retry = call_tool(conn, "send", %{to_id: ctx.bob.id, amount: 500, idempotency_key: "d-1"})
+      assert %{"isError" => false, "structuredContent" => %{"replayed" => true}} = retry
     end
 
     test "requires an idempotency key", ctx do
