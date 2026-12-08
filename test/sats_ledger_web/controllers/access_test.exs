@@ -13,6 +13,7 @@ defmodule SatsLedgerWeb.AccessTest do
     external = external_account_fixture()
     alice = account_fixture(%{name: "alice"})
     bob = account_fixture(%{name: "bob"})
+    make_friends([alice, bob])
     fund(external, alice, 1_000)
 
     %{admin: admin, alice_conn: session_conn(alice), external: external, alice: alice, bob: bob}
@@ -75,11 +76,19 @@ defmodule SatsLedgerWeb.AccessTest do
       assert Ledger.balance(ctx.bob.id) == 0
     end
 
-    test "sees every name but only its own balance", ctx do
+    test "sees only itself and its friends, and only its own balance", ctx do
+      stranger = account_fixture(%{name: "stranger"})
       %{"data" => accounts} = json_response(get(ctx.alice_conn, ~p"/api/accounts"), 200)
 
+      assert Enum.map(accounts, & &1["id"]) == [ctx.alice.id, ctx.bob.id]
       assert Enum.find(accounts, &(&1["id"] == ctx.alice.id))["balance"] == 1_000
       refute Map.has_key?(Enum.find(accounts, &(&1["id"] == ctx.bob.id)), "balance")
+
+      # And cannot pay a stranger, even with a valid signature.
+      attrs = %{from_id: ctx.alice.id, to_id: stranger.id, amount: 1}
+
+      assert %{"errors" => %{"detail" => "not_a_friend"}} =
+               json_response(pay(ctx.alice_conn, signed(attrs, "st-1"), "st-1"), 422)
     end
 
     test "cannot read another account, create accounts, or get setup codes", ctx do
@@ -215,6 +224,47 @@ defmodule SatsLedgerWeb.AccessTest do
       assert response(delete(ctx.alice_conn, ~p"/api/agent_keys/#{key.id}"), 204)
       assert json_response(get(with_key(build_conn(), token), ~p"/api/accounts"), 401)
       assert Auth.list_agent_keys(ctx.alice.id) == []
+    end
+  end
+
+  describe "friends and profile" do
+    test "adds a friend by tag; both then see each other", ctx do
+      carol = account_fixture(%{name: "carol"})
+
+      conn = post(ctx.alice_conn, ~p"/api/friends", %{tag: "@" <> carol.tag})
+      assert %{"id" => id, "tag" => tag} = json_response(conn, 201)
+      assert {id, tag} == {carol.id, carol.tag}
+
+      %{"data" => carols} = json_response(get(session_conn(carol), ~p"/api/accounts"), 200)
+      assert ctx.alice.id in Enum.map(carols, & &1["id"])
+
+      assert json_response(post(ctx.alice_conn, ~p"/api/friends", %{tag: "nobody#1"}), 404)
+      assert json_response(post(ctx.alice_conn, ~p"/api/friends", %{tag: ctx.alice.tag}), 422)
+    end
+
+    test "invites someone new: a friend from the start, with a setup link", ctx do
+      conn = post(ctx.alice_conn, ~p"/api/invites", %{name: "Ana"})
+
+      assert %{"account" => %{"id" => id, "tag" => "ana#" <> _}, "setup_url" => url} =
+               json_response(conn, 201)
+
+      assert url =~ "/#setup="
+      assert SatsLedger.Friends.friends?(ctx.alice.id, id)
+      assert json_response(post(ctx.alice_conn, ~p"/api/invites", %{}), 422)
+    end
+
+    test "renames itself; the tag stays", ctx do
+      conn = patch(ctx.alice_conn, ~p"/api/me", %{name: "Alice L."})
+      assert %{"name" => "Alice L.", "tag" => tag} = json_response(conn, 200)
+      assert tag == ctx.alice.tag
+
+      assert %{"name" => "Alice L.", "balance" => 1_000} =
+               json_response(get(ctx.alice_conn, ~p"/api/me"), 200)
+    end
+
+    test "an admin key acts for no account, so has no friends or profile", ctx do
+      assert json_response(get(ctx.admin, ~p"/api/me"), 403)
+      assert json_response(post(ctx.admin, ~p"/api/invites", %{name: "x"}), 403)
     end
   end
 end

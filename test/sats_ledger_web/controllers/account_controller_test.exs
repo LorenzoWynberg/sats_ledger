@@ -32,6 +32,7 @@ defmodule SatsLedgerWeb.AccountControllerTest do
                %{
                  "id" => external.id,
                  "name" => "external",
+                 "tag" => nil,
                  "kind" => "external",
                  "balance" => -500,
                  "set_up" => false
@@ -39,6 +40,7 @@ defmodule SatsLedgerWeb.AccountControllerTest do
                %{
                  "id" => alice.id,
                  "name" => "alice",
+                 "tag" => alice.tag,
                  "kind" => "user",
                  "balance" => 500,
                  "set_up" => true
@@ -46,6 +48,7 @@ defmodule SatsLedgerWeb.AccountControllerTest do
                %{
                  "id" => bob.id,
                  "name" => "bob",
+                 "tag" => bob.tag,
                  "kind" => "user",
                  "balance" => 0,
                  "set_up" => true
@@ -64,6 +67,7 @@ defmodule SatsLedgerWeb.AccountControllerTest do
       assert json_response(conn, 200) == %{
                "id" => account.id,
                "name" => "alice",
+               "tag" => account.tag,
                "kind" => "user",
                "balance" => 2_100_000_000_000_000,
                "set_up" => true

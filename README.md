@@ -82,14 +82,23 @@ funds check:
 | Caller | How they prove it | Reads | Sends |
 |---|---|---|---|
 | Admin | an admin key, `mix sats.key admin "name"` | every account | deposits only (from the external account); creates accounts and setup links |
-| Person | their wallet: an Ed25519 key made from 12 words, in the browser | their own account | from their account, each payment signed with their key |
-| Agent | an agent key the person made in their wallet | the person's account | from that account, up to a daily limit the person signed |
+| Person | their wallet: an Ed25519 key made from 12 words, in the browser | their own account; their friends' names | to their friends, each payment signed with their key |
+| Agent | an agent key the person made in their wallet | the person's account; their friends' names | to the person's friends, up to a daily limit the person signed |
 
 **Setting up.** An admin creates the account and a one-time setup link
 (`POST /api/accounts/:id/setup_code`). Opening it, the wallet makes 12 words
 (BIP39) in the browser, derives an Ed25519 key from them and registers only the
 public key (`POST /api/setup`). The link then stops working, and no new one can
 be made: once an account has a key, no one can swap it.
+
+**Friends.** Every user account has a tag such as `ana#4821`: its name boiled
+down to letters and digits, plus 4 random digits. The tag never changes, even
+when the person renames themselves (`PATCH /api/me`). A person sees, and may
+pay, only their friends, and becomes friends with someone by adding their tag
+(`POST /api/friends`) or by inviting someone new (`POST /api/invites`), which
+makes that person's account and setup link with the two already friends.
+Friendship is mutual. The friends check runs inside the transfer's
+transaction, so it holds for wallets and agents alike; deposits go to anyone.
 
 **Signing in.** The wallet asks for a challenge (`GET /api/session/challenge`),
 signs it and gets a 12-hour session token (`POST /api/session`). No password,
@@ -125,7 +134,7 @@ wallet session token, see above) on all but the public routes. The routes:
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/api/accounts` | List every account with its balance |
+| GET | `/api/accounts` | Every account (admin), or you and your friends; only your own balance |
 | POST | `/api/accounts` | Create a user account |
 | GET | `/api/accounts/:id` | Show an account and its balance |
 | GET | `/api/accounts/:id/entries` | List an account's entries, newest first |
@@ -133,6 +142,9 @@ wallet session token, see above) on all but the public routes. The routes:
 | GET | `/api/transfers` | List transfers, newest first; `account_id` narrows to one account |
 | POST | `/api/transfers` | Move sats: a deposit (admin), a signed payment (wallet), or an agent's |
 | GET, POST, DELETE | `/api/agent_keys` | A wallet's agent keys: list, create from a signed grant, revoke |
+| GET, PATCH | `/api/me` | Your account, with your tag; `PATCH` with `{"name": ...}` renames you |
+| POST | `/api/friends` | Add a friend by tag: `{"tag": "ana#4821"}` |
+| POST | `/api/invites` | Invite someone new as a friend: `{"name": "Ana"}`; returns their `setup_url` |
 | GET | `/api/price` | Latest BTC/USD price (public) |
 | GET | `/api/session/challenge` | A challenge to sign (public) |
 | POST | `/api/session` | A signed challenge for a session token (public) |
@@ -289,7 +301,8 @@ below are produced by `SatsLedgerWeb.FallbackController`: a controller returns
 | 409 | `{"errors":{"detail":"already_set_up"}}` | a setup code for an account that already has a key (`key_in_use`: these words already belong to another account) |
 | 404 | `{"errors":{"detail":"not_found"}}` | unknown account id (in the URL, or `from_id` / `to_id` in a transfer) |
 | 422 | `{"errors":{"detail":"insufficient_funds"}}` | the sender is a user account and its balance is below `amount` |
-| 422 | `{"errors":{"detail":"same_account"}}` | `from_id` equals `to_id` |
+| 422 | `{"errors":{"detail":"same_account"}}` | `from_id` equals `to_id` (or you added your own tag) |
+| 422 | `{"errors":{"detail":"not_a_friend"}}` | a person or agent paying someone who is not their friend |
 | 422 | `{"errors":{"detail":"idempotency_conflict"}}` | the key was already used for a different request |
 | 422 | `{"errors":{"detail":"invalid_signature"}}` | a wallet payment or agent grant whose signature is missing or not the owner's for exactly this request |
 | 422 | `{"errors":{"detail":"daily_limit_exceeded"}}` | an agent's payment would pass the daily limit its owner signed |
@@ -367,9 +380,11 @@ daily limit they signed.** Admin keys and wallet sessions are refused (403).
 
 | Tool | Does |
 |---|---|
-| `my_account` | Your account, balance and what is left of today's limit |
+| `my_account` | Your account, tag, balance and what is left of today's limit |
 | `my_payments` | Payments into and out of your account |
-| `list_accounts` | Everyone you can pay (ids and names; only your balance) |
+| `list_friends` | You and your friends, the only people you can pay (only your balance) |
+| `add_friend` | Add a friend by their tag |
+| `invite_friend` | Make an account for someone new, as a friend; returns their setup link |
 | `get_price` | The BTC/USD price |
 | `send` | Send sats from your account; `idempotency_key` required |
 
@@ -377,7 +392,9 @@ daily limit they signed.** Admin keys and wallet sessions are refused (403).
   leave the key's own account, so an agent cannot spend anyone else's.
 - **A daily limit.** A `send` that would pass it fails with
   `daily_limit_exceeded`. A retry of a payment already made still answers.
-- **No deposits or new accounts.** Those need an admin key, which MCP refuses.
+- **Friends only.** `send` to anyone else fails with `not_a_friend`.
+- **No deposits.** Those need an admin key, which MCP refuses. Inviting costs
+  nothing: a new account starts at 0 sats.
 - **Retries are free.** Agents retry after a timeout or when they re-plan a
   step. A retry with the same `idempotency_key` returns the original payment
   (`"replayed": true`) instead of paying twice.

@@ -379,7 +379,7 @@ function renderPeople(before) {
     <div class="person" role="button" tabindex="0" data-id="${p.id}" aria-pressed="${p.id === selected}">
       <div class="name"><span class="dot" style="background:${colorOf(p.id)}"></span>${esc(p.name)}</div>
       <div class="bal" data-bal="${p.id}">${fmt(p.balance)} <small>sats</small></div>
-      <div class="usd">${usd(p.balance) || "&nbsp;"}</div>
+      <div class="usd">${usd(p.balance) || "&nbsp;"}${p.tag ? ` · ${esc(p.tag)}` : ""}</div>
       <div class="actions">
         <button type="button" class="add" data-add="${p.id}">Add sats</button>
         ${p.set_up ? `<span class="add" style="cursor:default;opacity:.7">Wallet set up</span>`

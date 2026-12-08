@@ -10,6 +10,7 @@ defmodule SatsLedgerWeb.MCPControllerTest do
     external = external_account_fixture()
     alice = account_fixture(%{name: "alice"})
     bob = account_fixture(%{name: "bob"})
+    make_friends([alice, bob])
     fund(external, alice, 1_000)
 
     %{
@@ -72,7 +73,7 @@ defmodule SatsLedgerWeb.MCPControllerTest do
     %{"result" => %{"tools" => tools}} = rpc(conn, "tools/list")
 
     assert Enum.map(tools, & &1["name"]) ==
-             ~w(my_account my_payments list_accounts get_price send)
+             ~w(my_account my_payments list_friends add_friend invite_friend get_price send)
 
     send_tool = Enum.find(tools, &(&1["name"] == "send"))
     refute Map.has_key?(send_tool["inputSchema"]["properties"], "from_id")
@@ -93,19 +94,60 @@ defmodule SatsLedgerWeb.MCPControllerTest do
     assert id == ctx.alice.id
   end
 
-  test "list_accounts shows only the caller's balance, and no external account", ctx do
-    %{"structuredContent" => %{"data" => accounts}} = call_tool(ctx.conn, "list_accounts", %{})
+  test "list_friends shows the caller and their friends, and only the caller's balance", ctx do
+    stranger = account_fixture(%{name: "stranger"})
+    %{"structuredContent" => %{"data" => accounts}} = call_tool(ctx.conn, "list_friends", %{})
 
     assert accounts == [
              %{
                "id" => ctx.alice.id,
                "name" => "alice",
+               "tag" => ctx.alice.tag,
                "kind" => "user",
                "balance" => 1_000,
                "set_up" => true
              },
-             %{"id" => ctx.bob.id, "name" => "bob", "kind" => "user", "set_up" => true}
+             %{
+               "id" => ctx.bob.id,
+               "name" => "bob",
+               "tag" => ctx.bob.tag,
+               "kind" => "user",
+               "set_up" => true
+             }
            ]
+
+    refute Enum.any?(accounts, &(&1["id"] == stranger.id))
+  end
+
+  test "add_friend by tag, then send to them; a stranger cannot be paid", ctx do
+    carol = account_fixture(%{name: "carol"})
+
+    refused = call_tool(ctx.conn, "send", %{to_id: carol.id, amount: 10, idempotency_key: "s-1"})
+    assert %{"isError" => true, "structuredContent" => %{"error" => "not_a_friend"}} = refused
+
+    assert %{"isError" => false, "structuredContent" => %{"id" => id}} =
+             call_tool(ctx.conn, "add_friend", %{tag: String.upcase(carol.tag)})
+
+    assert id == carol.id
+
+    assert %{"isError" => false} =
+             call_tool(ctx.conn, "send", %{to_id: carol.id, amount: 10, idempotency_key: "s-2"})
+
+    assert %{"isError" => true, "structuredContent" => %{"error" => "not_found"}} =
+             call_tool(ctx.conn, "add_friend", %{tag: "nobody#0000"})
+  end
+
+  test "invite_friend makes a new friend with a setup link", ctx do
+    assert %{
+             "isError" => false,
+             "structuredContent" => %{
+               "account" => %{"id" => id, "name" => "Ana", "set_up" => false},
+               "setup_url" => url
+             }
+           } = call_tool(ctx.conn, "invite_friend", %{name: "Ana"})
+
+    assert url =~ "/#setup="
+    assert SatsLedger.Friends.friends?(ctx.alice.id, id)
   end
 
   describe "send" do

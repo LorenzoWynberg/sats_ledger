@@ -23,6 +23,7 @@ defmodule SatsLedger.LedgerConcurrencyTest do
     {external, users} =
       unboxed(fn ->
         users = for name <- ~w(alice bob carol dave), do: account_fixture(%{name: name})
+        make_friends(users)
         {external_account_fixture(), users}
       end)
 

@@ -10,7 +10,7 @@ defmodule SatsLedger.Ledger do
   import Ecto.Query
 
   alias Ecto.Multi
-  alias SatsLedger.{Repo, Signing}
+  alias SatsLedger.{Friends, Repo, Signing}
   alias SatsLedger.Auth.ApiKey
   alias SatsLedger.Ledger.{Account, Entry, Transfer}
 
@@ -23,10 +23,24 @@ defmodule SatsLedger.Ledger do
   chosen here.
   """
   @spec create_account(map()) :: {:ok, Account.t()} | {:error, Ecto.Changeset.t()}
-  def create_account(attrs) do
-    %Account{}
-    |> Account.changeset(attrs)
-    |> Repo.insert()
+  def create_account(attrs, tries \\ 5) do
+    case %Account{} |> Account.changeset(attrs) |> Repo.insert() do
+      # The random part of the tag was taken: draw again.
+      {:error, %Ecto.Changeset{errors: [tag: _]}} when tries > 1 ->
+        create_account(attrs, tries - 1)
+
+      result ->
+        result
+    end
+  end
+
+  @doc "Renames an account. Its tag stays the same."
+  @spec rename_account(integer(), map()) ::
+          {:ok, Account.t()} | {:error, :not_found | Ecto.Changeset.t()}
+  def rename_account(account_id, attrs) do
+    with {:ok, account} <- get_account(account_id) do
+      account |> Account.rename_changeset(attrs) |> Repo.update()
+    end
   end
 
   @doc """
@@ -44,15 +58,18 @@ defmodule SatsLedger.Ledger do
   end
 
   @doc """
-  Every account with its balance, oldest first, as `{account, balance}` pairs.
+  Every account with its balance, oldest first, as `{account, balance}` pairs;
+  or only the accounts in `ids`.
 
   One query: a LEFT JOIN keeps accounts that have no entries yet (their SUM is
   NULL, which coalesce turns into 0), and GROUP BY sums each account's entries.
   """
-  @spec list_accounts() :: [{Account.t(), integer()}]
-  def list_accounts do
+  @spec list_accounts(:all | [integer()]) :: [{Account.t(), integer()}]
+  def list_accounts(ids \\ :all) do
+    query = if ids == :all, do: Account, else: from(a in Account, where: a.id in ^ids)
+
     Repo.all(
-      from a in Account,
+      from a in query,
         left_join: e in Entry,
         on: e.account_id == a.id,
         group_by: a.id,
@@ -207,6 +224,9 @@ defmodule SatsLedger.Ledger do
     |> Multi.run(:authorize, fn repo, %{accounts: accounts} ->
       authorize(repo, Map.fetch!(accounts, from_id), transfer, authorization)
     end)
+    |> Multi.run(:friends, fn repo, %{authorize: how} ->
+      check_friends(repo, how, from_id, to_id)
+    end)
     |> Multi.run(:funds, fn repo, %{accounts: accounts} ->
       check_funds(repo, Map.fetch!(accounts, from_id), amount)
     end)
@@ -294,6 +314,16 @@ defmodule SatsLedger.Ledger do
 
   defp authorize(_repo, _from, _transfer, {:signature, _sig}), do: {:error, :invalid_signature}
   defp authorize(_repo, _from, _transfer, _authorization), do: {:error, :forbidden}
+
+  # A person, or their agent, pays only their friends. A deposit (from the
+  # external account, by an admin) can go to anyone.
+  defp check_friends(_repo, :deposit, _from_id, _to_id), do: {:ok, :deposit}
+
+  defp check_friends(repo, _how, from_id, to_id) do
+    if repo.exists?(Friends.friendship_query(from_id, to_id)),
+      do: {:ok, :friends},
+      else: {:error, :not_a_friend}
+  end
 
   # The external account is the outside world and may go negative; a user
   # account may not. This runs after the lock, so no concurrent transfer can

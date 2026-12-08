@@ -20,6 +20,7 @@ defmodule SatsLedgerWeb.AccountJSON do
     %{
       id: account.id,
       name: account.name,
+      tag: account.tag,
       kind: account.kind,
       balance: balance,
       set_up: account.public_key != nil

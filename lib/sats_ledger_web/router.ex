@@ -45,5 +45,9 @@ defmodule SatsLedgerWeb.Router do
     get "/transfers", TransferController, :index
     post "/transfers", TransferController, :create
     resources "/agent_keys", AgentKeyController, only: [:index, :create, :delete]
+    get "/me", FriendController, :me
+    patch "/me", FriendController, :rename
+    post "/friends", FriendController, :add
+    post "/invites", FriendController, :invite
   end
 end

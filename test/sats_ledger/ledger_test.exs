@@ -10,6 +10,7 @@ defmodule SatsLedger.LedgerTest do
     external = external_account_fixture()
     alice = account_fixture(%{name: "alice"})
     bob = account_fixture(%{name: "bob"})
+    make_friends([alice, bob])
     fund(external, alice, 1_000)
 
     %{external: external, alice: alice, bob: bob}

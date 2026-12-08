@@ -1,18 +1,24 @@
 defmodule SatsLedgerWeb.AccountController do
   use SatsLedgerWeb, :controller
 
-  alias SatsLedger.{Auth, Ledger}
+  alias SatsLedger.{Auth, Friends, Ledger}
 
   # Any `{:error, _}` an action returns is rendered by the FallbackController.
   action_fallback SatsLedgerWeb.FallbackController
 
-  # Everyone signed in sees the directory (ids and names), so a person or an
-  # agent can find who to pay; balances only where the caller may see them.
+  # An admin sees every account. A person, or their agent, sees themselves and
+  # their friends (the people they can pay), and only their own balance.
   def index(conn, _params) do
     principal = conn.assigns.principal
 
+    visible =
+      case Auth.account_id(principal) do
+        nil -> :all
+        id -> [id | Friends.friend_ids(id)]
+      end
+
     accounts =
-      for {account, balance} <- Ledger.list_accounts() do
+      for {account, balance} <- Ledger.list_accounts(visible) do
         {account, if(Auth.authorize_read(principal, account.id) == :ok, do: balance)}
       end
 

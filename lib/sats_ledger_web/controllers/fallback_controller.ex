@@ -42,7 +42,8 @@ defmodule SatsLedgerWeb.FallbackController do
              :invalid_signature,
              :daily_limit_exceeded,
              :invalid_setup_code,
-             :invalid_grant
+             :invalid_grant,
+             :not_a_friend
            ],
       do: error(conn, :unprocessable_entity, reason)
 

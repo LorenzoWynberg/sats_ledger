@@ -80,5 +80,11 @@ defmodule SatsLedger.LedgerFixtures do
     {token, key}
   end
 
+  @doc "Makes every pair of the given accounts friends, so they can pay each other."
+  def make_friends(accounts) do
+    for a <- accounts, b <- accounts, a.id < b.id, do: SatsLedger.Friends.befriend(a.id, b.id)
+    :ok
+  end
+
   def unique_key, do: "key-#{System.unique_integer([:positive])}"
 end

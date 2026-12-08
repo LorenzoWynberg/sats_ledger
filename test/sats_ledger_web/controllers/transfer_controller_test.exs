@@ -11,6 +11,7 @@ defmodule SatsLedgerWeb.TransferControllerTest do
   setup %{conn: admin} do
     alice = account_fixture(%{name: "alice"})
     bob = account_fixture(%{name: "bob"})
+    make_friends([alice, bob])
     fund(external_account_fixture(), alice, 1_000)
 
     conn = put_req_header(session_conn(alice), "idempotency-key", "key-1")
@@ -26,6 +27,7 @@ defmodule SatsLedgerWeb.TransferControllerTest do
   describe "GET /api/transfers" do
     test "lists transfers newest first, optionally for one account", ctx do
       carol = account_fixture(%{name: "carol"})
+      make_friends([ctx.alice, carol])
       {:ok, t1} = transfer(%{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 1}, "l-1")
       {:ok, t2} = transfer(%{from_id: ctx.alice.id, to_id: carol.id, amount: 2}, "l-2")
 

@@ -109,6 +109,15 @@
   @media (max-width: 620px) { .newkey { grid-template-columns: 1fr; } }
   .newkey .field { margin: 0; }
   .made { margin-top: 16px; }
+
+  /* You and your friends */
+  .people { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  @media (max-width: 720px) { .people { grid-template-columns: 1fr; } }
+  .people h4 { margin: 0 0 8px; font-size: 17px; }
+  .tag { font: 600 17px var(--mono); }
+  .inline { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; margin-bottom: 14px; }
+  .inline .field { margin: 0; }
+  .people .err { color: var(--out); font-size: 15px; margin: 0; }
 </style>
 </head>
 <body>
@@ -201,9 +210,48 @@
       </section>
     </div>
 
+    <section class="card agent" aria-labelledby="people-title">
+      <h3 id="people-title">You and your friends</h3>
+      <div class="people">
+        <div>
+          <h4>You</h4>
+          <form class="inline" id="rename">
+            <label class="field"><span>Your name</span><input id="my-name" maxlength="255" required></label>
+            <button class="btn quiet">Save</button>
+          </form>
+          <div class="copyrow">
+            <div><span class="label">Your tag</span><br><span class="tag" id="my-tag"></span></div>
+            <button type="button" class="btn quiet" id="copy-tag">Copy</button>
+          </div>
+          <p class="hint">Give your tag to people so they can add you. It never changes, even if you change your name.</p>
+        </div>
+        <div>
+          <h4>Friends</h4>
+          <p class="hint" style="margin-bottom:12px">You can pay your friends, and only them. Friendship goes both ways.</p>
+          <ul class="keys" id="friends"></ul>
+          <form class="inline" id="add-friend">
+            <label class="field"><span>Add by tag</span><input id="friend-tag" placeholder="ana#4821" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+            <button class="btn quiet">Add</button>
+          </form>
+          <form class="inline" id="invite">
+            <label class="field"><span>Invite someone new</span><input id="invite-name" placeholder="Their name" maxlength="255" required></label>
+            <button class="btn quiet">Invite</button>
+          </form>
+          <p class="err" id="friend-err" role="alert"></p>
+          <div class="made" id="invited" hidden>
+            <div class="copyrow">
+              <span class="label" id="invited-label"></span>
+              <button type="button" class="btn quiet" id="copy-invite">Copy</button>
+            </div>
+            <pre id="invite-url"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="card agent" aria-labelledby="agent-title">
       <h3 id="agent-title">AI agents</h3>
-      <p>Give an agent such as Claude its own key. It can check your balance and pay people for you, from your account only, up to a daily limit you sign. Revoke it here at any time.</p>
+      <p>Give an agent such as Claude its own key. It can check your balance, add and invite friends, and pay your friends for you, from your account only, up to a daily limit you sign. Revoke it here at any time.</p>
       <ul class="keys" id="keys"></ul>
       <form class="newkey" id="newkey">
         <label class="field"><span>Agent name</span><input id="agent-name" value="Claude" maxlength="255" required></label>
@@ -306,6 +354,7 @@ function lock() {
   sessionStorage.removeItem(TAB);
   // Clear what the last person saw, the one-time agent key above all.
   $("mcp-cmd").textContent = ""; $("made").hidden = true; $("result").hidden = true;
+  $("invite-url").textContent = ""; $("invited").hidden = true; $("friend-err").textContent = "";
   $("out-rush").textContent = ""; $("out-storm").textContent = "";
   start();
 }
@@ -430,12 +479,58 @@ function render(accounts) {
   const others = accounts.filter((a) => a.kind === "user" && a.id !== me.id);
   const keep = $("to").value;
   $("to").innerHTML = others.length ? others.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")
-    : `<option value="">Nobody else has an account yet</option>`;
+    : `<option value="">Add a friend first</option>`;
   if (keep && others.some((a) => String(a.id) === keep)) $("to").value = keep;
   $("send").disabled = !others.length;
   updateUsdHint();
+  renderPeople(others);
   loadPayments();
 }
+
+// ---- You and your friends ------------------------------------------------------
+function renderPeople(friends) {
+  if (document.activeElement !== $("my-name")) $("my-name").value = me.name;
+  $("my-tag").textContent = me.tag;
+  $("friends").innerHTML = friends.length
+    ? friends.map((f) => `<li><span><strong>${esc(f.name)}</strong> <span class="when">${esc(f.tag)}${f.set_up ? "" : " · invited, not set up yet"}</span></span></li>`).join("")
+    : `<li class="when">No friends yet. Add someone by their tag, or invite someone new.</li>`;
+}
+
+async function copyFrom(button, text, label) {
+  await navigator.clipboard.writeText(text);
+  button.textContent = "Copied";
+  setTimeout(() => (button.textContent = label), 1500);
+}
+
+$("rename").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { status } = await api("PATCH", "/api/me", { name: $("my-name").value.trim() });
+  if (status === 200) { $("my-name").blur(); refresh(); }
+});
+$("copy-tag").addEventListener("click", () => copyFrom($("copy-tag"), me.tag, "Copy"));
+
+$("add-friend").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("friend-err").textContent = "";
+  const { status, json } = await api("POST", "/api/friends", { tag: $("friend-tag").value });
+  if (status === 201) { $("friend-tag").value = ""; $("to").value = ""; await refresh(); $("to").value = String(json.id); return; }
+  $("friend-err").textContent = status === 404 ? "No one has that tag. Check it with your friend."
+    : json?.errors?.detail === "same_account" ? "That's your own tag." : "Couldn't add them. Try again.";
+});
+
+$("invite").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("friend-err").textContent = "";
+  const name = $("invite-name").value.trim();
+  const { status, json } = await api("POST", "/api/invites", { name });
+  if (status !== 201) return ($("friend-err").textContent = "Couldn't invite them. Try again.");
+  $("invite-name").value = "";
+  $("invited-label").textContent = `Send this link to ${name}. It sets up their wallet, and works once.`;
+  $("invite-url").textContent = json.setup_url;
+  $("invited").hidden = false;
+  refresh();
+});
+$("copy-invite").addEventListener("click", () => copyFrom($("copy-invite"), $("invite-url").textContent, "Copy"));
 
 async function loadPayments() {
   const { json } = await api("GET", "/api/transfers?limit=200");

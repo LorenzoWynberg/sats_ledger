@@ -5,9 +5,10 @@ defmodule SatsLedgerWeb.MCP.Tools do
   An agent connects with an agent key, which the account's owner made in
   their wallet with a daily limit they signed. Every tool acts for that one
   account: it sees that account's balance and payments, and `send` moves sats
-  out of it, within the limit, and nowhere else. There is no tool to choose
-  the sender, so an agent cannot spend anyone else's sats, and none that
-  deposits or creates accounts.
+  out of it, within the limit, to the account's friends only. There is no
+  tool to choose the sender, so an agent cannot spend anyone else's sats, and
+  none that deposits. An agent may add friends and invite new people for its
+  owner, which costs nothing: a new account starts with 0 sats.
 
   `send` requires an `idempotency_key`. Agents retry (a timeout, a re-planned
   step), and a retry with the same key returns the original payment instead of
@@ -17,9 +18,9 @@ defmodule SatsLedgerWeb.MCP.Tools do
   shapes a REST client does.
   """
 
-  alias SatsLedger.{Ledger, PriceServer}
+  alias SatsLedger.{Friends, Ledger, PriceServer}
   alias SatsLedger.Auth.ApiKey
-  alias SatsLedgerWeb.{AccountJSON, ChangesetJSON, PriceJSON, TransferJSON}
+  alias SatsLedgerWeb.{AccountJSON, ChangesetJSON, FriendController, PriceJSON, TransferJSON}
 
   @default_limit 50
   @max_limit 200
@@ -32,14 +33,14 @@ defmodule SatsLedgerWeb.MCP.Tools do
     %{
       name: "my_account",
       description:
-        "Your account: its id, name and balance in sats (integers, never floats), and how much of today's spending limit is left.",
+        "Your account: its id, name, tag (what friends add you by) and balance in sats (integers, never floats), and how much of today's spending limit is left.",
       inputSchema: %{type: "object", properties: %{}},
       annotations: %{readOnlyHint: true}
     },
     %{
       name: "my_payments",
       description:
-        "Payments into and out of your account, newest first. from_id and to_id are account ids; see list_accounts for names.",
+        "Payments into and out of your account, newest first. from_id and to_id are account ids; see list_friends for names.",
       inputSchema: %{
         type: "object",
         properties: %{limit: %{type: "integer", minimum: 1, maximum: @max_limit, default: 50}}
@@ -47,11 +48,33 @@ defmodule SatsLedgerWeb.MCP.Tools do
       annotations: %{readOnlyHint: true}
     },
     %{
-      name: "list_accounts",
+      name: "list_friends",
       description:
-        "Everyone you can pay: account ids and names. Only your own account shows a balance.",
+        "You and your friends: the only people you can pay. Account ids, names and tags; only your own account shows a balance.",
       inputSchema: %{type: "object", properties: %{}},
       annotations: %{readOnlyHint: true}
+    },
+    %{
+      name: "add_friend",
+      description:
+        "Add a friend by their tag, such as ana#4821 (they tell you theirs). Friendship is mutual: you can then pay each other.",
+      inputSchema: %{
+        type: "object",
+        properties: %{tag: %{type: "string", description: "Their tag, e.g. ana#4821"}},
+        required: ["tag"]
+      },
+      annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: true}
+    },
+    %{
+      name: "invite_friend",
+      description:
+        "Invite someone new: makes an account for them, as your friend, and returns a setup_url to give them. They open it to create their wallet. Each call makes a new account, so call it once per person.",
+      inputSchema: %{
+        type: "object",
+        properties: %{name: %{type: "string", description: "Their name"}},
+        required: ["name"]
+      },
+      annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: false}
     },
     %{
       name: "get_price",
@@ -62,8 +85,9 @@ defmodule SatsLedgerWeb.MCP.Tools do
     %{
       name: "send",
       description: """
-      Send sats from your account to another account. Fails if you do not have
-      enough, or if it would pass the daily limit your owner set. Pick a new idempotency_key for each new payment, and reuse the
+      Send sats from your account to a friend's (see list_friends). Fails if
+      you do not have enough, if they are not your friend, or if it would pass
+      the daily limit your owner set. Pick a new idempotency_key for each new payment, and reuse the
       SAME key when retrying one: a retry then returns the original payment
       instead of paying twice. Reusing a key for a different payment is an error.
       """,
@@ -116,13 +140,33 @@ defmodule SatsLedgerWeb.MCP.Tools do
     {:ok, TransferJSON.index(%{transfers: transfers})}
   end
 
-  def call("list_accounts", _args, %ApiKey{account_id: id}) do
+  def call("list_friends", _args, %ApiKey{account_id: id}) do
     accounts =
-      for {account, balance} <- Ledger.list_accounts(), account.kind == "user" do
+      for {account, balance} <- Ledger.list_accounts([id | Friends.friend_ids(id)]) do
         {account, if(account.id == id, do: balance)}
       end
 
     {:ok, AccountJSON.index(%{accounts: accounts})}
+  end
+
+  def call("add_friend", args, %ApiKey{account_id: id}) do
+    with {:ok, friend} <- Friends.add_by_tag(id, args["tag"]) do
+      {:ok, Map.delete(AccountJSON.show(%{account: friend, balance: nil}), :balance)}
+    end
+  end
+
+  def call("invite_friend", args, %ApiKey{account_id: id}) do
+    case Friends.invite(id, %{"name" => args["name"]}) do
+      {:ok, account, code} ->
+        {:ok,
+         %{
+           account: Map.delete(AccountJSON.show(%{account: account, balance: nil}), :balance),
+           setup_url: FriendController.setup_url(code)
+         }}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:error, ChangesetJSON.error(%{changeset: changeset}).errors}
+    end
   end
 
   def call("get_price", _args, _key) do

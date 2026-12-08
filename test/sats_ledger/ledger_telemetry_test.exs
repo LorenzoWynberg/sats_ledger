@@ -14,6 +14,7 @@ defmodule SatsLedger.LedgerTelemetryTest do
     external = external_account_fixture()
     alice = account_fixture(%{name: "alice"})
     bob = account_fixture(%{name: "bob"})
+    make_friends([alice, bob])
     fund(external, alice, 1_000)
 
     # Attached only now, after the funding transfer above, so the events the

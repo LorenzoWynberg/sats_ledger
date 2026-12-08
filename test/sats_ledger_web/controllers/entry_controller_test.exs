@@ -8,6 +8,7 @@ defmodule SatsLedgerWeb.EntryControllerTest do
   setup do
     alice = account_fixture(%{name: "alice"})
     bob = account_fixture(%{name: "bob"})
+    make_friends([alice, bob])
     fund(external_account_fixture(), alice, 1_000)
 
     # Alice's entries, oldest to newest: +1000, -300, -200.
