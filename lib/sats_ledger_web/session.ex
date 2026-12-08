@@ -21,10 +21,19 @@ defmodule SatsLedgerWeb.Session do
   @doc "A session token for the account."
   def token(account_id), do: Phoenix.Token.sign(SatsLedgerWeb.Endpoint, "session", account_id)
 
-  @doc "The principal a session token belongs to."
+  @doc """
+  The principal a session token belongs to.
+
+  The token only proves the server signed it; the account may have been
+  deleted since (a reset database, say). A token for a missing account is
+  treated as no session at all, so the wallet signs out instead of stalling.
+  """
   def verify(token) do
-    case Phoenix.Token.verify(SatsLedgerWeb.Endpoint, "session", token, max_age: @session_age) do
-      {:ok, account_id} -> {:ok, {:session, account_id}}
+    with {:ok, account_id} <-
+           Phoenix.Token.verify(SatsLedgerWeb.Endpoint, "session", token, max_age: @session_age),
+         {:ok, _account} <- SatsLedger.Ledger.get_account(account_id) do
+      {:ok, {:session, account_id}}
+    else
       {:error, _} -> {:error, :unauthorized}
     end
   end
