@@ -125,10 +125,31 @@ link in the Admin tab (`POST /api/accounts/:id/reset_code`) and hands it over
 (`POST /api/password_reset`). It changes only the password; the sats still
 need the person's 12 words or passkey, so an admin cannot use it to spend.
 
-**On a device.** The wallet can seal the 12 words with a passkey (its PRF
-secret becomes an AES-GCM key), so a fingerprint, face or PIN unlocks it next
-time. The unlocked key is kept only in the page's memory, never in storage,
-so reloading or closing the page locks the wallet again.
+**On a device.** Every device must be protected with a passkey or a 6-digit
+PIN before the wallet opens; the 12 words are then only a backup, for a new
+device or a forgotten PIN.
+
+- A passkey seals the words with its PRF secret (an AES-GCM key), so a
+  fingerprint, face or device PIN unlocks them.
+- A 6-digit PIN is only a million values, too few to protect the words on
+  its own: a copy of the browser's storage could be tried against every PIN
+  in seconds. So the words are sealed with a key made from the PIN *and* a
+  random secret the server keeps for that device (`POST /api/device_pins`).
+  The server gives the secret back only for the right PIN
+  (`POST /api/device_pins/check`), and after 5 wrong PINs in a row it deletes
+  it, so the person unlocks with their 12 words and picks a new PIN. The
+  check locks the row (`FOR UPDATE`), so guesses sent at once can't slip
+  past the limit. The server alone can't open the words: it never has them.
+
+Unlocking holds for the whole site (the wallet and the live ledger) in that
+tab only, and locks again on a hard reload, after 15 minutes without a click
+or key, on Lock or sign-out, or when the tab closes.
+
+**Confirming payments.** On the Me tab a person can ask for their PIN or
+passkey before each payment (`confirm_payments`). Turning it off asks too.
+This is the wallet's own check, like a banking app's, not the server's: the
+signature already proves the payment came from the person's key. Agents are
+not affected; they have their daily limit.
 
 **Agents.** In the wallet, a person names an agent and a daily limit and signs
 that grant; the server makes an `sk_` key for it and shows it once
@@ -161,7 +182,10 @@ wallet session token, see above) on all but the public routes. The routes:
 | GET | `/api/transfers` | List transfers, newest first; `account_id` narrows to one account |
 | POST | `/api/transfers` | Move sats: a deposit (admin), a signed payment (wallet), or an agent's |
 | GET, POST, DELETE | `/api/agent_keys` | A wallet's agent keys: list, create from a signed grant, revoke |
-| GET, PATCH | `/api/me` | Your account, with your tag; `PATCH` with `{"name": ...}` renames you |
+| GET, PATCH | `/api/me` | Your account, with your tag; `PATCH` with `name`, or `confirm_payments` (wallet only) |
+| POST | `/api/device_pins` | Set this device's PIN: `device_id`, `pin` (6 digits); returns its `secret` (wallet only) |
+| POST | `/api/device_pins/check` | The device's `secret` for the right PIN; 5 wrong in a row erase it (wallet only) |
+| DELETE | `/api/device_pins/:device_id` | Forget this device's PIN (wallet only) |
 | POST | `/api/friends` | Ask someone by tag: `{"tag": "ana#4821"}`; `status` is `requested` (201) or `friends` (200) |
 | GET | `/api/friend_requests` | Your open requests: `incoming` to answer, `outgoing` waiting on others |
 | POST | `/api/friend_requests/:id/accept` | Accept the request from account `:id` (wallet only) |

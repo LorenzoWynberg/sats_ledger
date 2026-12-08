@@ -44,7 +44,9 @@ defmodule SatsLedgerWeb.FallbackController do
              :invalid_reset_code,
              :invalid_invite,
              :invalid_grant,
-             :not_a_friend
+             :not_a_friend,
+             :invalid_pin,
+             :pin_locked
            ],
       do: error(conn, :unprocessable_entity, reason)
 

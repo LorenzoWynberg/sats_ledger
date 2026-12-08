@@ -16,7 +16,8 @@ defmodule SatsLedgerWeb.PlaygroundController do
   # cannot reach any other file under priv/.
   @assets %{
     "bip39-english.txt" => "text/plain",
-    "keys.js" => "text/javascript"
+    "keys.js" => "text/javascript",
+    "unlock.js" => "text/javascript"
   }
 
   def asset(conn, %{"file" => file}) when is_map_key(@assets, file) do

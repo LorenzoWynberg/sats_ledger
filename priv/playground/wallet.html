@@ -102,6 +102,14 @@
   @media (max-width: 520px) { .newkey { grid-template-columns: 1fr; } }
   .newkey .field { margin: 0; }
   .ok-note { color: var(--in); font-size: 15px; margin: 6px 0 0; }
+  .check-row { display: flex; gap: 10px; align-items: center; font-weight: 500; cursor: pointer; }
+  .check-row input { width: 20px; height: 20px; accent-color: var(--sat); }
+  dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 22px; max-width: 380px; width: calc(100% - 40px);
+           font: inherit; color: var(--ink); background: var(--surface); }
+  dialog .hint { margin: -6px 0 14px; }
+  dialog::backdrop { background: rgba(22, 33, 58, .35); }
+  dialog .err { color: var(--out); font-size: 15px; margin: 10px 0 0; }
+  dialog .row { display: flex; gap: 10px; }
   .ok-note:empty, .err:empty { display: none; }
   .made { margin-top: 16px; }
 
@@ -219,17 +227,27 @@
 
   <!-- 2. Keeping the wallet on this device -->
   <section class="gate card" id="gate-remember" hidden>
-    <h2>Unlock this device with a passkey?</h2>
-    <p>Your words get sealed on this device with a passkey, so next time your fingerprint, face or PIN opens the wallet. The sealed words are useless without the passkey.</p>
-    <div class="row"><button class="btn" id="remember-yes">Use a passkey</button><button type="button" class="linkish" id="remember-no">Not now</button></div>
+    <h2>Protect your wallet on this device</h2>
+    <p>Next time, unlock with a passkey (your fingerprint, face or device PIN) or a 6-digit PIN of your own. Your 12 words stay your backup, for a new device or a forgotten PIN.</p>
+    <div class="row" id="protect-choice"><button class="btn" id="remember-yes">Use a passkey</button><button type="button" class="btn quiet" id="use-pin">Use a PIN</button><button type="button" class="linkish" id="protect-cancel" hidden>Keep the current one</button></div>
+    <form id="pin-new" hidden>
+      <label class="field"><span>Choose a 6-digit PIN</span><input id="pin-1" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required></label>
+      <label class="field"><span>Enter it again</span><input id="pin-2" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required></label>
+      <div class="row"><button class="btn">Save PIN</button><button type="button" class="linkish" id="pin-back">Back</button></div>
+    </form>
     <p class="err" id="remember-err" role="alert"></p>
   </section>
 
   <!-- 3. Unlocking a device that has a passkey -->
   <section class="gate card" id="gate-unlock" hidden>
     <h2 id="unlock-title">Welcome back</h2>
-    <p>You're signed in. Unlock your wallet with the passkey on this device.</p>
-    <div class="row"><button class="btn" id="unlock">Unlock with passkey</button><button type="button" class="linkish" id="use-words">Use my 12 words instead</button></div>
+    <p id="unlock-how">You're signed in. Unlock your wallet with the passkey on this device.</p>
+    <div class="row" id="unlock-passkey"><button class="btn" id="unlock">Unlock with passkey</button></div>
+    <form id="unlock-pin" hidden>
+      <label class="field"><span>Your PIN</span><input id="pin-in" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required></label>
+      <div class="row"><button class="btn">Unlock</button></div>
+    </form>
+    <p style="margin-top:12px"><button type="button" class="linkish" id="use-words">Use my 12 words instead</button></p>
     <p class="err" id="unlock-err" role="alert"></p>
     <p class="hint" style="margin-top:12px"><button type="button" class="linkish" id="forget" style="font-weight:500">Forget this device</button> · <button type="button" class="linkish signout" style="font-weight:500">Sign out</button></p>
   </section>
@@ -337,6 +355,13 @@
         <p class="ok-note" id="rename-ok" role="status"></p>
         <p class="hint">Your tag, <span class="tag small" id="my-tag-2"></span>, stays the same when you change your name.</p>
       </div>
+      <div class="card">
+        <h3>Security</h3>
+        <label class="check-row"><input type="checkbox" id="confirm-setting"> Ask for my PIN or passkey before each payment</label>
+        <p class="hint" style="margin:10px 0 12px">This device unlocks with <strong id="device-method"></strong>. <button type="button" class="linkish" id="change-method">Change</button></p>
+        <p class="ok-note" id="security-ok" role="status"></p>
+      </div>
+
 
       <div class="card" aria-labelledby="agent-title">
         <h3 id="agent-title">AI agents</h3>
@@ -379,11 +404,22 @@
       <div class="actions" style="margin:0"><button type="button" class="btn quiet" id="lock">Lock</button><button type="button" class="btn quiet signout">Sign out</button></div>
     </section>
 
+    <!-- Confirming a payment with the PIN (a passkey shows the browser's own prompt) -->
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+      <form id="confirm-form">
+        <h3 id="confirm-title">Confirm with your PIN</h3>
+        <p class="hint" id="confirm-what"></p>
+        <label class="field"><span>Your PIN</span><input id="confirm-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required></label>
+        <div class="row"><button class="btn">Confirm</button><button type="button" class="btn quiet" id="confirm-cancel">Cancel</button></div>
+        <p class="err" id="confirm-err" role="alert"></p>
+      </form>
+    </dialog>
+
     <!-- Admin: only for an admin's wallet -->
     <section class="view" id="view-admin" aria-labelledby="admin-title" hidden>
       <h2 id="admin-title">Admin</h2>
       <p class="stat" id="admin-total"></p>
-      <p class="hint" style="margin:-8px 0 16px"><a href="/ledger" target="_blank" rel="noopener" class="linkish">Watch the ledger live</a> in a new tab, so this one stays unlocked: every balance and payment the moment it happens.</p>
+      <p class="hint" style="margin:-8px 0 16px"><a href="/ledger" class="linkish">Watch the ledger live</a>: every balance and payment the moment it happens.</p>
       <div class="card">
         <h3>Add sats</h3>
         <p class="hint" style="margin-bottom:12px">Money coming in from outside. Signed by your wallet, like a payment.</p>
@@ -417,14 +453,16 @@
 
 <script type="module">
 import * as keys from "/assets/keys.js";
+import * as unlock from "/assets/unlock.js";
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Number(n).toLocaleString("en-US");
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // Where things are kept. The vault is the words sealed by a passkey (useless
-// without it). The unsealed key is never stored: it lives only in this page's
-// memory, so a reload or a closed tab locks the wallet again.
+// without it). While unlocked, unlock.js keeps the words in this tab only,
+// across the site's pages; a hard reload, 15 idle minutes, Lock, signing out
+// or closing the tab locks it.
 const VAULT = "sats.vault";
 sessionStorage.removeItem("sats.tabWords");   // older versions kept the words here
 const SESSION = "sats.session";   // the sign-in token (12 hours); it reads, but cannot spend
@@ -463,6 +501,9 @@ window.addEventListener("hashchange", () => { if (wallet) showTab(); });
 const colors = ["#e8890c", "#187a52", "#3a5bb2", "#b23a2a", "#7a4bb0", "#0f7a8a", "#a3681a"];
 const avatar = (p) => `<span class="avatar" style="background:${colors[p.id % colors.length]}" aria-hidden="true">${esc((p.name.trim()[0] || "?").toUpperCase())}</span>`;
 const vault = () => JSON.parse(localStorage.getItem(VAULT) || "null");
+// This device's sealed words, if they are this account's.
+const myVault = () => { const v = vault(); return v && v.publicKey === profile?.public_key ? v : null; };
+const vaultKind = (v) => v?.kind || "passkey";   // vaults from before PINs are passkey ones
 
 // ---- API ---------------------------------------------------------------------
 async function api(method, path, body, idempotencyKey) {
@@ -498,12 +539,19 @@ async function signedIn(token) {
 // After signing in: make the words (the first time), or unlock them here.
 async function unlockStep() {
   if (!profile.public_key) return startSetup();
-  const v = vault();
-  if (v && v.publicKey === profile.public_key) {
-    $("unlock-title").textContent = `Welcome back, ${profile.name}`;
-    return show("gate-unlock");
-  }
-  show("gate-words");
+  // Still unlocked from another page of the site, in this tab.
+  const saved = unlock.restore();
+  if (saved && await unlockWith(saved)) return openApp();
+  unlock.clear();
+  const v = myVault();
+  if (!v) return show("gate-words");
+  const pin = vaultKind(v) === "pin";
+  $("unlock-title").textContent = `Welcome back, ${profile.name}`;
+  $("unlock-how").textContent = `You're signed in. Unlock your wallet with ${pin ? "your PIN" : "the passkey on this device"}.`;
+  $("unlock-passkey").hidden = pin; $("unlock-pin").hidden = !pin;
+  $("unlock-err").textContent = "";
+  show("gate-unlock");
+  if (pin) $("pin-in").focus();
 }
 
 // The signing key from the words, if they are this account's.
@@ -562,10 +610,19 @@ $("reset-form").addEventListener("submit", async (e) => {
   $("reset-err").textContent = json?.errors?.password ? "Use at least 8 characters." : "This reset link was already used, or it's not valid. Ask an admin for a new one.";
 });
 
+let watchingIdle = false;
 async function openApp() {
+  // Every device unlocks with a passkey or a PIN; there is no "not now".
+  if (!myVault()) return protectDevice();
+  unlock.save(keys.hex(wallet.entropy));
+  if (!watchingIdle) { watchingIdle = true; unlock.watchIdle(() => { if (wallet?.privateKey) lock(); }); }
+  // A page that sent us here to unlock (the live ledger) gets us back.
+  const next = unlock.takeNext();
+  if (next) return location.assign(next);
   show("app");
   if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/home");
   $("admin-tab").hidden = !wallet.admin;
+  renderSecurity();
   showTab();
   await loadPrice();
   await refresh();
@@ -583,6 +640,7 @@ function clearScreens() {
 
 // Lock: forget the key but stay signed in. Unlocking needs the passkey or words.
 function lock() {
+  unlock.clear();
   if (wallet) { delete wallet.privateKey; delete wallet.entropy; }
   clearScreens();
   unlockStep();
@@ -592,6 +650,7 @@ function lock() {
 // this device (useless without the passkey); "Forget this device" removes them.
 function signOut() {
   localStorage.removeItem(SESSION);
+  unlock.clear();
   wallet = null; profile = null;
   clearScreens();
   showSignIn();
@@ -632,45 +691,153 @@ $("setup-confirm").addEventListener("submit", async (e) => {
   profile.public_key = publicKey;
   await unlockWith(setupEntropy);
   setupEntropy = null;
-  offerPasskey();
+  openApp();
 });
 
-// ---- 2. Remember this device -------------------------------------------------
-function offerPasskey() {
-  if (!keys.passkeysAvailable()) return openApp();
+// ---- 2. Protect this device: a passkey or a PIN ----------------------------------
+function protectDevice() {
   $("remember-err").textContent = "";
+  $("remember-yes").hidden = !keys.passkeysAvailable();
+  $("protect-cancel").hidden = !myVault();   // changing an existing one can be called off
+  $("protect-choice").hidden = false; $("pin-new").hidden = true; $("pin-new").reset();
   show("gate-remember");
 }
+$("protect-cancel").addEventListener("click", openApp);
+$("use-pin").addEventListener("click", () => { $("protect-choice").hidden = true; $("pin-new").hidden = false; $("remember-err").textContent = ""; $("pin-1").focus(); });
+$("pin-back").addEventListener("click", () => { $("protect-choice").hidden = false; $("pin-new").hidden = true; });
 
-$("remember-no").addEventListener("click", openApp);
+// A PIN set here is useless without the server's half (see keys.js).
+async function forgetDevicePin(v) {
+  if (vaultKind(v) === "pin") await api("DELETE", `/api/device_pins/${encodeURIComponent(v.deviceId)}`);
+}
+
 $("remember-yes").addEventListener("click", async () => {
+  $("remember-err").textContent = "";
   try {
     const credentialId = await keys.createPasskey(wallet.name);
     if (!credentialId) {
-      $("remember-err").textContent = "This passkey can't seal your words (it has no PRF support). Your wallet stays open until you reload or close this page.";
-      return setTimeout(openApp, 2500);
+      $("remember-err").textContent = "This passkey can't seal your words (it has no PRF support). Use a PIN instead.";
+      return;
     }
     const sealed = await keys.seal(credentialId, wallet.entropy);
-    localStorage.setItem(VAULT, JSON.stringify({ ...sealed, publicKey: wallet.publicKey }));
+    const old = myVault();
+    localStorage.setItem(VAULT, JSON.stringify({ kind: "passkey", ...sealed, publicKey: wallet.publicKey }));
+    if (old) { await forgetDevicePin(old); note("security-ok", "This device now unlocks with a passkey."); }
     openApp();
   } catch (err) {
-    $("remember-err").textContent = `No passkey was saved (${err.message}). You can try again, or choose Not now.`;
+    $("remember-err").textContent = `No passkey was saved (${err.message}). Try again, or use a PIN.`;
   }
 });
 
-// ---- 3. Unlock with a passkey ------------------------------------------------
+$("pin-new").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pin = $("pin-1").value;
+  if (!/^\d{6}$/.test(pin)) return ($("remember-err").textContent = "A PIN is exactly 6 digits.");
+  if (pin !== $("pin-2").value) return ($("remember-err").textContent = "The two PINs don't match. Try again.");
+  const old = myVault();
+  // Keep this device's id when changing its PIN, so the old secret is replaced.
+  const deviceId = vaultKind(old) === "pin" && old ? old.deviceId : keys.b64url(crypto.getRandomValues(new Uint8Array(16)));
+  const { status, json } = await busy($("pin-new"), () => api("POST", "/api/device_pins", { device_id: deviceId, pin }));
+  if (status !== 201) return ($("remember-err").textContent = "Couldn't save the PIN. Try again.");
+  const sealed = await keys.sealWithPin(json.secret, pin, wallet.entropy);
+  localStorage.setItem(VAULT, JSON.stringify({ kind: "pin", deviceId, ...sealed, publicKey: wallet.publicKey }));
+  $("pin-new").reset();
+  if (old) note("security-ok", "This device now unlocks with your PIN.");
+  openApp();
+});
+
+// ---- 3. Unlock with the passkey or the PIN -------------------------------------
 $("unlock").addEventListener("click", async () => {
   $("unlock-err").textContent = "";
   try {
-    const entropy = await keys.unseal(vault());
+    const entropy = await keys.unseal(myVault());
     if (await unlockWith(entropy)) return openApp();
     $("unlock-err").textContent = "These sealed words aren't this account's.";
   } catch (err) {
     $("unlock-err").textContent = `Couldn't unlock (${err.message}).`;
   }
 });
+
+// Asks the server for this device's secret. Too many wrong PINs, and the
+// secret is gone: the sealed words can't be opened again, so they go too.
+async function checkPin(pin) {
+  const v = myVault();
+  const { status, json } = await api("POST", "/api/device_pins/check", { device_id: v.deviceId, pin });
+  if (status === 200) return { secret: json.secret };
+  if (json?.errors?.detail === "wrong_pin") {
+    const n = json.errors.attempts_left;
+    return { error: `Wrong PIN. ${n} ${n === 1 ? "try" : "tries"} left before this device's PIN is erased.` };
+  }
+  localStorage.removeItem(VAULT);
+  return { locked: true, error: "Too many wrong PINs, so this device's PIN was erased. Unlock with your 12 words, then choose a new PIN." };
+}
+
+$("unlock-pin").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pin = $("pin-in").value;
+  $("pin-in").value = ""; $("unlock-err").textContent = "";
+  const r = await busy($("unlock-pin"), () => checkPin(pin));
+  if (r.locked) { show("gate-words"); return ($("words-err").textContent = r.error); }
+  if (r.error) return ($("unlock-err").textContent = r.error);
+  if (await unlockWith(await keys.unsealWithPin(r.secret, pin, myVault()))) return openApp();
+  $("unlock-err").textContent = "These sealed words aren't this account's.";
+});
 $("use-words").addEventListener("click", () => show("gate-words"));
-$("forget").addEventListener("click", () => { localStorage.removeItem(VAULT); unlockStep(); });
+$("forget").addEventListener("click", async () => {
+  const v = myVault();
+  if (v) await forgetDevicePin(v);
+  localStorage.removeItem(VAULT);
+  unlockStep();
+});
+
+// ---- Confirming a payment -----------------------------------------------------
+// When the person asked for it (Me > Security), each payment needs the
+// passkey or the PIN again. Resolves true to go ahead.
+let confirmDone = null;
+async function confirmPayment(what) {
+  if (!profile.confirm_payments) return true;
+  const v = myVault();
+  if (!v) return false;
+  if (vaultKind(v) === "passkey") {
+    try { await keys.unseal(v); return true; } catch { return false; }
+  }
+  $("confirm-what").textContent = what;
+  $("confirm-err").textContent = ""; $("confirm-form").reset();
+  $("confirm-dialog").showModal();
+  $("confirm-pin").focus();
+  return new Promise((resolve) => (confirmDone = resolve));
+}
+function finishConfirm(ok) {
+  $("confirm-dialog").close();
+  confirmDone?.(ok); confirmDone = null;
+}
+$("confirm-cancel").addEventListener("click", () => finishConfirm(false));
+$("confirm-dialog").addEventListener("cancel", (e) => { e.preventDefault(); finishConfirm(false); });   // Esc
+$("confirm-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pin = $("confirm-pin").value;
+  $("confirm-pin").value = "";
+  const r = await busy($("confirm-form"), () => checkPin(pin));
+  if (r.secret) return finishConfirm(true);
+  if (r.locked) { finishConfirm(false); lock(); return ($("words-err").textContent = r.error); }
+  $("confirm-err").textContent = r.error;
+});
+
+// Me > Security
+function renderSecurity() {
+  $("confirm-setting").checked = !!profile.confirm_payments;
+  $("device-method").textContent = vaultKind(myVault()) === "pin" ? "your PIN" : "a passkey";
+}
+$("confirm-setting").addEventListener("change", async (e) => {
+  const on = e.target.checked;
+  // Turning it off is itself guarded, or a borrowed unlocked wallet could.
+  if (!on && !(await confirmPayment("Turn off asking before each payment."))) return (e.target.checked = true);
+  const { status } = await api("PATCH", "/api/me", { confirm_payments: on });
+  if (status !== 200) return (e.target.checked = !on);
+  profile.confirm_payments = on;
+  note("security-ok", on ? "Each payment now asks for your PIN or passkey." : "Payments no longer ask first.");
+});
+$("change-method").addEventListener("click", protectDevice);
 
 // ---- 4. Open with the 12 words -----------------------------------------------
 $("words-form").addEventListener("submit", async (e) => {
@@ -680,7 +847,7 @@ $("words-form").addEventListener("submit", async (e) => {
   if (!entropy) return ($("words-err").textContent = "Those aren't 12 valid words. Check the spelling and the order.");
   if (!(await unlockWith(entropy))) return ($("words-err").textContent = "These aren't this account's words.");
   $("words-in").value = "";
-  vault()?.publicKey === wallet.publicKey ? openApp() : offerPasskey();
+  openApp();
 });
 
 // ---- The wallet ----------------------------------------------------------------
@@ -885,6 +1052,7 @@ async function pay(to, amount, reference = crypto.randomUUID()) {
 $("send").addEventListener("click", async () => {
   const to = Number($("to").value), amount = Number($("amount").value);
   if (!(amount > 0) || !Number.isInteger(amount)) return result("bad", "Enter a whole number of sats, more than zero.");
+  if (!(await confirmPayment(`Send ${fmt(amount)} sats to ${nameOf(to)}.`))) return result("bad", "Not sent.");
   const { status, json } = await busy($("send"), () => pay(to, amount));
   if (status === 201) {
     result("good", `Sent ${fmt(amount)} sats to ${nameOf(to)}.`);
@@ -909,10 +1077,10 @@ async function loadAdmin() {
   const external = everyone.find((a) => a.kind === "external");
   const people = everyone.filter((a) => a.kind === "user");
   $("admin-total").innerHTML = `<strong>${people.length}</strong> people hold <strong>${fmt(Math.abs(external?.balance ?? 0))}</strong> sats, all added here.`;
-  $("everyone").innerHTML = people.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}${p.id === me.id ? " (you)" : ""}</div>
+  $("everyone").innerHTML = people.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}${p.id === wallet.accountId ? " (you)" : ""}</div>
       <div class="when">${esc(p.tag)}${p.set_up ? "" : " · no 12 words yet"}</div></div>
       <div class="bal">${fmt(p.balance)} sats</div>
-      ${p.id === me.id ? "" : `<button type="button" class="btn quiet" data-link="${p.id}">Reset link</button>`}</li>`).join("");
+      ${p.id === wallet.accountId ? "" : `<button type="button" class="btn quiet" data-link="${p.id}">Reset link</button>`}</li>`).join("");
   const keep = $("dep-to").value;
   $("dep-to").innerHTML = people.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.tag)})</option>`).join("");
   if (keep) $("dep-to").value = keep;
@@ -939,6 +1107,7 @@ $("deposit").addEventListener("submit", async (e) => {
   const external = everyone.find((a) => a.kind === "external");
   const to = Number($("dep-to").value), amount = Number($("dep-amount").value);
   const reference = crypto.randomUUID();
+  if (!(await confirmPayment(`Add ${fmt(amount)} sats.`))) return adminResult("bad", "Not added.");
   const { status } = await busy($("deposit"), async () => {
     const signature = await keys.sign(wallet.privateKey, keys.messages.payment(external.id, to, amount, reference));
     return api("POST", "/api/transfers", { from_id: external.id, to_id: to, amount, signature }, reference);
@@ -961,6 +1130,7 @@ const tests = {
   async rush() {
     const to = Number($("to").value), amount = Math.floor(me.balance / 4);
     if (!to || amount < 1) return ($("out-rush").textContent = "You need some sats and someone to pay first.");
+    if (!(await confirmPayment("Send 10 test payments at once."))) return;
     $("out-rush").textContent = "Sending…";
     const results = await Promise.all(Array.from({ length: 10 }, () => pay(to, amount)));
     const ok = results.filter((r) => r.status === 201).length;
@@ -971,6 +1141,7 @@ const tests = {
     // A fixed small amount: this test is about retries, not the balance.
     const to = Number($("to").value), amount = 1, reference = crypto.randomUUID();
     if (!to || me.balance < 1) return ($("out-storm").textContent = "You need some sats and someone to pay first.");
+    if (!(await confirmPayment("Send 1 sat, retried 20 times."))) return;
     $("out-storm").textContent = "Sending…";
     const results = await Promise.all(Array.from({ length: 20 }, () => pay(to, amount, reference)));
     const paid = results.filter((r) => r.status === 201).length, retries = results.filter((r) => r.status === 200).length;

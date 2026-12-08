@@ -84,12 +84,21 @@ defmodule SatsLedgerWeb.Layouts do
         <script defer src="/vendor/phoenix.min.js"></script>
         <script defer src="/vendor/phoenix_live_view.min.js"></script>
         <script type="module">
-          const csrf = document.querySelector("meta[name='csrf-token']").content;
-          const token = localStorage.getItem("sats.session");
-          const liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
-            params: { _csrf_token: csrf, token }
-          });
-          liveSocket.connect();
+          // The same lock as the wallet's: a locked wallet (a hard reload,
+          // 15 idle minutes, Lock) sends the person to unlock, then back here.
+          import * as unlock from "/assets/unlock.js";
+          if (!unlock.isUnlocked()) {
+            unlock.sendToUnlock();
+          } else {
+            unlock.watchIdle(() => unlock.sendToUnlock());
+
+            const csrf = document.querySelector("meta[name='csrf-token']").content;
+            const token = localStorage.getItem("sats.session");
+            const liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
+              params: { _csrf_token: csrf, token }
+            });
+            liveSocket.connect();
+          }
         </script>
       </head>
       <body>

@@ -28,6 +28,8 @@ defmodule SatsLedger.Ledger.Account do
     field :reset_code_hash, :binary, redact: true
     # See SatsLedger.Signing. NULL until the person makes their 12 words.
     field :public_key, :binary
+    # Ask for the PIN or passkey before each payment from the wallet.
+    field :confirm_payments, :boolean, default: false
 
     timestamps(type: :utc_datetime)
   end
@@ -95,10 +97,10 @@ defmodule SatsLedger.Ledger.Account do
     end
   end
 
-  @doc "Changeset for the owner renaming their account. The tag stays."
-  def rename_changeset(account, attrs) do
+  @doc "Changeset for the owner changing their name or settings. The tag stays."
+  def profile_changeset(account, attrs) do
     account
-    |> cast(attrs, [:name])
+    |> cast(attrs, [:name, :confirm_payments])
     |> validate_required([:name])
     |> validate_length(:name, max: 255)
   end

@@ -149,4 +149,26 @@ export async function unseal({ credentialId, iv, sealed }) {
   return new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: unb64url(iv) }, key, unb64url(sealed)));
 }
 
+// ---- A PIN, with the server's help ------------------------------------------
+// A 6-digit PIN is too few values to protect the words alone, so the AES key
+// is made from the PIN and a random secret the server gives out only for the
+// right PIN (and wipes after 5 wrong ones). A copy of this browser's storage
+// can't be opened without the server.
+async function pinAesKey(secret, pin) {
+  const ikm = await subtle.importKey("raw", unb64url(secret), "HKDF", false, ["deriveKey"]);
+  return subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: enc.encode(`pin-seal:${pin}`) },
+    ikm, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+export async function sealWithPin(secret, pin, entropy) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await subtle.encrypt({ name: "AES-GCM", iv }, await pinAesKey(secret, pin), entropy);
+  return { iv: b64url(iv), sealed: b64url(sealed) };
+}
+
+export async function unsealWithPin(secret, pin, { iv, sealed }) {
+  const key = await pinAesKey(secret, pin);
+  return new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: unb64url(iv) }, key, unb64url(sealed)));
+}
+
 export { hex };

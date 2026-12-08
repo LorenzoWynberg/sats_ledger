@@ -64,11 +64,14 @@ defmodule SatsLedgerWeb.Router do
     post "/transfers", TransferController, :create
     resources "/agent_keys", AgentKeyController, only: [:index, :create, :delete]
     get "/me", FriendController, :me
-    patch "/me", FriendController, :rename
+    patch "/me", FriendController, :update
     post "/friends", FriendController, :add
     get "/friend_requests", FriendController, :requests
     post "/friend_requests/:id/accept", FriendController, :accept
     delete "/friend_requests/:id", FriendController, :remove_request
     post "/invites", FriendController, :invite
+    post "/device_pins", DevicePinController, :create
+    post "/device_pins/check", DevicePinController, :check
+    delete "/device_pins/:device_id", DevicePinController, :delete
   end
 end
