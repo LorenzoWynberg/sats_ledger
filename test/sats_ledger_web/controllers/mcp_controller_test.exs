@@ -119,19 +119,25 @@ defmodule SatsLedgerWeb.MCPControllerTest do
     refute Enum.any?(accounts, &(&1["id"] == stranger.id))
   end
 
-  test "add_friend by tag, then send to them; a stranger cannot be paid", ctx do
+  test "add_friend asks; once they accept, the agent can pay them", ctx do
     carol = account_fixture(%{name: "carol"})
 
     refused = call_tool(ctx.conn, "send", %{to_id: carol.id, amount: 10, idempotency_key: "s-1"})
     assert %{"isError" => true, "structuredContent" => %{"error" => "not_a_friend"}} = refused
 
-    assert %{"isError" => false, "structuredContent" => %{"id" => id}} =
+    assert %{"isError" => false, "structuredContent" => %{"id" => id, "status" => "requested"}} =
              call_tool(ctx.conn, "add_friend", %{tag: String.upcase(carol.tag)})
 
     assert id == carol.id
 
-    assert %{"isError" => false} =
+    # Still not friends: Carol has to say yes.
+    assert %{"isError" => true} =
              call_tool(ctx.conn, "send", %{to_id: carol.id, amount: 10, idempotency_key: "s-2"})
+
+    {:ok, :friends} = SatsLedger.Friends.accept(carol.id, ctx.alice.id)
+
+    assert %{"isError" => false} =
+             call_tool(ctx.conn, "send", %{to_id: carol.id, amount: 10, idempotency_key: "s-3"})
 
     assert %{"isError" => true, "structuredContent" => %{"error" => "not_found"}} =
              call_tool(ctx.conn, "add_friend", %{tag: "nobody#0000"})

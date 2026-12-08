@@ -36,7 +36,7 @@ defmodule SatsLedgerWeb.LedgerLiveTest do
     # LiveView's mailbox; `render/1` is a call it answers after handling it.
     html = render(view)
     assert html =~ "21,000"
-    assert html =~ "All entries sum to zero"
+    assert html =~ "adds up to 0. The ledger balances."
     assert has_element?(view, "#account-#{ana.id}.flash")
   end
 

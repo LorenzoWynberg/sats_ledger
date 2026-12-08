@@ -259,18 +259,78 @@ defmodule SatsLedgerWeb.AccessTest do
   end
 
   describe "friends and profile" do
-    test "adds a friend by tag; both then see each other", ctx do
+    test "asking by tag waits for them to accept; only then can either pay", ctx do
       carol = account_fixture(%{name: "carol"})
+      carol_conn = session_conn(carol)
 
       conn = post(ctx.alice_conn, ~p"/api/friends", %{tag: "@" <> carol.tag})
-      assert %{"id" => id, "tag" => tag} = json_response(conn, 201)
-      assert {id, tag} == {carol.id, carol.tag}
+      assert %{"id" => id, "status" => "requested"} = json_response(conn, 201)
+      assert id == carol.id
 
-      %{"data" => carols} = json_response(get(session_conn(carol), ~p"/api/accounts"), 200)
-      assert ctx.alice.id in Enum.map(carols, & &1["id"])
+      # Asking twice is still one request.
+      assert json_response(post(ctx.alice_conn, ~p"/api/friends", %{tag: carol.tag}), 201)
+
+      assert %{"outgoing" => [%{"id" => ^id}], "incoming" => []} =
+               json_response(get(ctx.alice_conn, ~p"/api/friend_requests"), 200)
+
+      alice_id = ctx.alice.id
+
+      assert %{"incoming" => [%{"id" => ^alice_id}], "outgoing" => []} =
+               json_response(get(carol_conn, ~p"/api/friend_requests"), 200)
+
+      refute SatsLedger.Friends.friends?(alice_id, carol.id)
+
+      attrs = signed(%{from_id: alice_id, to_id: carol.id, amount: 10}, "access-key")
+
+      assert json_response(pay(ctx.alice_conn, attrs), 422)["errors"]["detail"] ==
+               "not_a_friend"
+
+      # Alice can't accept her own request; Carol can.
+      assert json_response(post(ctx.alice_conn, ~p"/api/friend_requests/#{carol.id}/accept"), 404)
+
+      assert %{"status" => "friends"} =
+               json_response(post(carol_conn, ~p"/api/friend_requests/#{alice_id}/accept"), 200)
+
+      assert SatsLedger.Friends.friends?(alice_id, carol.id)
+
+      assert %{"incoming" => [], "outgoing" => []} =
+               json_response(get(carol_conn, ~p"/api/friend_requests"), 200)
+
+      assert %{"status" => "friends"} =
+               json_response(post(ctx.alice_conn, ~p"/api/friends", %{tag: carol.tag}), 200)
 
       assert json_response(post(ctx.alice_conn, ~p"/api/friends", %{tag: "nobody#1"}), 404)
       assert json_response(post(ctx.alice_conn, ~p"/api/friends", %{tag: ctx.alice.tag}), 422)
+    end
+
+    test "asking someone who already asked you makes you friends", ctx do
+      carol = account_fixture(%{name: "carol"})
+
+      assert json_response(
+               post(session_conn(carol), ~p"/api/friends", %{tag: ctx.alice.tag}),
+               201
+             )
+
+      assert %{"status" => "friends"} =
+               json_response(post(ctx.alice_conn, ~p"/api/friends", %{tag: carol.tag}), 200)
+
+      assert SatsLedger.Friends.friends?(ctx.alice.id, carol.id)
+    end
+
+    test "a request can be declined by them or cancelled by you", ctx do
+      carol = account_fixture(%{name: "carol"})
+      post(ctx.alice_conn, ~p"/api/friends", %{tag: carol.tag})
+
+      assert response(delete(session_conn(carol), ~p"/api/friend_requests/#{ctx.alice.id}"), 204)
+
+      assert json_response(
+               delete(session_conn(carol), ~p"/api/friend_requests/#{ctx.alice.id}"),
+               404
+             )
+
+      post(ctx.alice_conn, ~p"/api/friends", %{tag: carol.tag})
+      assert response(delete(ctx.alice_conn, ~p"/api/friend_requests/#{carol.id}"), 204)
+      refute SatsLedger.Friends.friends?(ctx.alice.id, carol.id)
     end
 
     test "an invite is a sign-up link: whoever signs up with it is a friend", ctx do

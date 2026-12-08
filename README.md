@@ -105,10 +105,13 @@ can swap it afterwards, admins and anyone who learns the password included.
 **Friends.** Every user account has a tag such as `ana#4821`: its name boiled
 down to letters and digits, plus 4 random digits. The tag never changes, even
 when the person renames themselves (`PATCH /api/me`). A person sees, and may
-pay, only their friends, and becomes friends with someone by adding their tag
-(`POST /api/friends`) or by sending someone new an invite link
-(`POST /api/invites`): whoever signs up with it starts as their friend. Nothing
-is emailed; the person shares the link however they like.
+pay, only their friends. Asking someone by their tag (`POST /api/friends`)
+sends a request they accept or decline in their wallet; until then neither
+can pay the other, and asking someone who already asked you counts as
+accepting. Only the person asked can accept, never their agent, since
+accepting lets the agent pay them. An invite link (`POST /api/invites`) skips
+the request: whoever signs up with it starts as a friend, signing up being
+their yes. Nothing is emailed; the person shares the link however they like.
 Friendship is mutual. The friends check runs inside the transfer's
 transaction, so it holds for wallets and agents alike; deposits go to anyone.
 
@@ -124,7 +127,8 @@ need the person's 12 words or passkey, so an admin cannot use it to spend.
 
 **On a device.** The wallet can seal the 12 words with a passkey (its PRF
 secret becomes an AES-GCM key), so a fingerprint, face or PIN unlocks it next
-time. Without a passkey the words stay in the tab only until it closes.
+time. The unlocked key is kept only in the page's memory, never in storage,
+so reloading or closing the page locks the wallet again.
 
 **Agents.** In the wallet, a person names an agent and a daily limit and signs
 that grant; the server makes an `sk_` key for it and shows it once
@@ -158,7 +162,10 @@ wallet session token, see above) on all but the public routes. The routes:
 | POST | `/api/transfers` | Move sats: a deposit (admin), a signed payment (wallet), or an agent's |
 | GET, POST, DELETE | `/api/agent_keys` | A wallet's agent keys: list, create from a signed grant, revoke |
 | GET, PATCH | `/api/me` | Your account, with your tag; `PATCH` with `{"name": ...}` renames you |
-| POST | `/api/friends` | Add a friend by tag: `{"tag": "ana#4821"}` |
+| POST | `/api/friends` | Ask someone by tag: `{"tag": "ana#4821"}`; `status` is `requested` (201) or `friends` (200) |
+| GET | `/api/friend_requests` | Your open requests: `incoming` to answer, `outgoing` waiting on others |
+| POST | `/api/friend_requests/:id/accept` | Accept the request from account `:id` (wallet only) |
+| DELETE | `/api/friend_requests/:id` | Decline a request from `:id`, or cancel yours to `:id` |
 | POST | `/api/invites` | A sign-up link (`invite_url`); whoever signs up with it becomes your friend |
 | GET | `/api/invites/:token` | Who sent an invite (public) |
 | GET | `/api/price` | Latest BTC/USD price (public) |

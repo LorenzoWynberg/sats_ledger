@@ -124,6 +124,10 @@
   .tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .tabs a[aria-current="page"] { color: var(--ink); }
   .tabs a[aria-current="page"] svg { stroke: var(--sat); stroke-width: 2.2; }
+  .tabs a { position: relative; }
+  .badge { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+           background: var(--out); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+  .waiting { color: var(--muted); font-size: 14px; }
 
   /* People: a friend is a round initial and a name */
   .avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; flex: none; }
@@ -292,15 +296,19 @@
         <div>
           <span class="label">Your tag</span>
           <div class="tag" id="my-tag"></div>
-          <p class="hint">Share it so friends can add you, and pay you.</p>
+          <p class="hint">Share it so friends can ask to add you. You choose who to accept.</p>
         </div>
         <button type="button" class="btn quiet" id="copy-tag">Copy</button>
+      </div>
+      <div id="requests-box" hidden>
+        <h3>Friend requests</h3>
+        <ul class="list" id="requests"></ul>
       </div>
       <ul class="list" id="friends"></ul>
       <div class="card">
         <form class="inline" id="add-friend">
-          <label class="field"><span>Add a friend by tag</span><input id="friend-tag" placeholder="ana#4821" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
-          <button class="btn quiet">Add</button>
+          <label class="field"><span>Ask a friend by their tag</span><input id="friend-tag" placeholder="ana#4821" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+          <button class="btn quiet">Ask</button>
         </form>
         <form class="inline" id="invite">
           <div class="field"><span class="label">Invite someone new</span><span class="hint">A sign-up link. Whoever signs up with it becomes your friend.</span></div>
@@ -400,7 +408,7 @@
     <nav class="tabs" aria-label="Wallet">
       <a href="#/home" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z"/></svg>Home</a>
       <a href="#/pay" data-tab="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13M12 6l6 6-6 6"/></svg>Pay</a>
-      <a href="#/friends" data-tab="friends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .6 3.2 2.4 3.5 5.2"/></svg>Friends</a>
+      <a href="#/friends" data-tab="friends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .6 3.2 2.4 3.5 5.2"/></svg>Friends<span class="badge" id="requests-badge" hidden></span></a>
       <a href="#/me" data-tab="me"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.2 4-6.5 8-6.5s7.2 2.3 8 6.5"/></svg>Me</a>
       <a href="#/admin" data-tab="admin" id="admin-tab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/></svg>Admin</a>
     </nav>
@@ -415,10 +423,10 @@ const fmt = (n) => Number(n).toLocaleString("en-US");
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // Where things are kept. The vault is the words sealed by a passkey (useless
-// without it). Without a passkey, the words stay in this tab's sessionStorage
-// and are gone when the tab closes.
+// without it). The unsealed key is never stored: it lives only in this page's
+// memory, so a reload or a closed tab locks the wallet again.
 const VAULT = "sats.vault";
-const TAB = "sats.tabWords";
+sessionStorage.removeItem("sats.tabWords");   // older versions kept the words here
 const SESSION = "sats.session";   // the sign-in token (12 hours); it reads, but cannot spend
 
 let wordlist = null;
@@ -490,8 +498,6 @@ async function signedIn(token) {
 // After signing in: make the words (the first time), or unlock them here.
 async function unlockStep() {
   if (!profile.public_key) return startSetup();
-  const tabWords = sessionStorage.getItem(TAB);
-  if (tabWords && await unlockWith(Uint8Array.from(tabWords.match(/../g), (h) => parseInt(h, 16)))) return openApp();
   const v = vault();
   if (v && v.publicKey === profile.public_key) {
     $("unlock-title").textContent = `Welcome back, ${profile.name}`;
@@ -577,7 +583,6 @@ function clearScreens() {
 
 // Lock: forget the key but stay signed in. Unlocking needs the passkey or words.
 function lock() {
-  sessionStorage.removeItem(TAB);
   if (wallet) { delete wallet.privateKey; delete wallet.entropy; }
   clearScreens();
   unlockStep();
@@ -587,7 +592,6 @@ function lock() {
 // this device (useless without the passkey); "Forget this device" removes them.
 function signOut() {
   localStorage.removeItem(SESSION);
-  sessionStorage.removeItem(TAB);
   wallet = null; profile = null;
   clearScreens();
   showSignIn();
@@ -633,23 +637,18 @@ $("setup-confirm").addEventListener("submit", async (e) => {
 
 // ---- 2. Remember this device -------------------------------------------------
 function offerPasskey() {
-  if (!keys.passkeysAvailable()) return keepInTab();
+  if (!keys.passkeysAvailable()) return openApp();
   $("remember-err").textContent = "";
   show("gate-remember");
 }
 
-function keepInTab() {
-  sessionStorage.setItem(TAB, keys.hex(wallet.entropy));
-  openApp();
-}
-
-$("remember-no").addEventListener("click", keepInTab);
+$("remember-no").addEventListener("click", openApp);
 $("remember-yes").addEventListener("click", async () => {
   try {
     const credentialId = await keys.createPasskey(wallet.name);
     if (!credentialId) {
-      $("remember-err").textContent = "This passkey can't seal your words (it has no PRF support). Your wallet stays open in this tab only.";
-      return setTimeout(keepInTab, 2500);
+      $("remember-err").textContent = "This passkey can't seal your words (it has no PRF support). Your wallet stays open until you reload or close this page.";
+      return setTimeout(openApp, 2500);
     }
     const sealed = await keys.seal(credentialId, wallet.entropy);
     localStorage.setItem(VAULT, JSON.stringify({ ...sealed, publicKey: wallet.publicKey }));
@@ -714,7 +713,34 @@ function render(accounts) {
   updateUsdHint();
   renderPeople(others);
   loadPayments();
+  loadRequests();
 }
+
+// Friend requests: ones to answer, and ones waiting on someone else.
+async function loadRequests() {
+  const { status, json } = await api("GET", "/api/friend_requests");
+  if (status !== 200) return;
+  const { incoming, outgoing } = json;
+  $("requests-box").hidden = !incoming.length && !outgoing.length;
+  $("requests-badge").hidden = !incoming.length;
+  $("requests-badge").textContent = incoming.length;
+  $("requests").innerHTML =
+    incoming.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}</div><div class="when">${esc(p.tag)} wants to be friends</div></div>
+      <button type="button" class="btn" data-accept="${p.id}">Accept</button>
+      <button type="button" class="btn quiet" data-drop="${p.id}">Decline</button></li>`).join("") +
+    outgoing.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}</div><div class="when">${esc(p.tag)} · <span class="waiting">waiting for them to accept</span></div></div>
+      <button type="button" class="btn quiet" data-drop="${p.id}">Cancel</button></li>`).join("");
+}
+$("requests").addEventListener("click", async (e) => {
+  const accept = e.target.dataset.accept, drop = e.target.dataset.drop;
+  if (!accept && !drop) return;
+  const name = e.target.closest("li").querySelector(".what").textContent;
+  await busy(e.target, () => accept
+    ? api("POST", `/api/friend_requests/${accept}/accept`)
+    : api("DELETE", `/api/friend_requests/${drop}`));
+  if (accept) note("friend-ok", `${name} is now your friend.`);
+  refresh();
+});
 
 // Who to pay: one round button per friend.
 // Paying someone who hasn't set up yet is allowed: the sats sit in their
@@ -747,7 +773,7 @@ function renderPeople(friends) {
   $("friends").innerHTML = friends.length
     ? friends.map((f) => `<li>${avatar(f)}<div class="grow"><div class="what">${esc(f.name)}</div><div class="when">${esc(f.tag)}${f.set_up ? "" : " · hasn't set up their wallet yet"}</div></div>
         <button type="button" class="btn quiet" data-pay="${f.id}">Pay</button></li>`).join("")
-    : `<li><span class="empty">No friends yet. Add someone by their tag, or invite someone new.</span></li>`;
+    : `<li><span class="empty">No friends yet. Ask someone by their tag, or invite someone new.</span></li>`;
 }
 $("friends").addEventListener("click", (e) => {
   const id = e.target.dataset.pay;
@@ -774,9 +800,9 @@ $("add-friend").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("friend-err").textContent = "";
   const { status, json } = await busy($("add-friend"), () => api("POST", "/api/friends", { tag: $("friend-tag").value }));
-  if (status === 201) {
-    $("friend-tag").value = ""; $("to").value = String(json.id);
-    note("friend-ok", `${json.name} is now your friend.`);
+  if (status === 201 || status === 200) {
+    $("friend-tag").value = "";
+    note("friend-ok", json.status === "friends" ? `${json.name} is now your friend.` : `Asked ${json.name}. You'll be friends once they accept.`);
     return refresh();
   }
   $("friend-err").textContent = status === 404 ? "No one has that tag. Check it with your friend."

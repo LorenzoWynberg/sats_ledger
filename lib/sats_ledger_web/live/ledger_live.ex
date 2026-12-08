@@ -131,6 +131,10 @@ defmodule SatsLedgerWeb.LedgerLive do
       names: Map.new(accounts, fn {account, _balance} -> {account.id, display_name(account)} end),
       account_id: parse_id(filters["account"]),
       transfers: transfers,
+      # What people hold is what came in from outside: the external
+      # account's balance, negated. The total of every entry must be 0.
+      held: for({%{kind: "user"}, balance} <- accounts, reduce: 0, do: (sum -> sum + balance)),
+      people: Enum.count(accounts, fn {account, _balance} -> account.kind == "user" end),
       total: Ledger.entries_total(),
       # Transfers newer than the newest one already shown get highlighted.
       new_after: socket.assigns.newest_id,
@@ -188,12 +192,13 @@ defmodule SatsLedgerWeb.LedgerLive do
 
       <div :if={@state == :live}>
         <section class="check" id="check">
-          <p class="sum">{sats(@total)}<small>sats</small></p>
+          <p class="sum">{sats(@held)}<small>sats</small></p>
+          <p>held by {@people} {if @people == 1, do: "person", else: "people"}</p>
           <p :if={@total == 0} class="ok">
-            <span class="live-dot"></span>All entries sum to zero. The ledger balances.
+            <span class="live-dot"></span>Every balance, the outside world's included, adds up to 0. The ledger balances.
           </p>
           <p :if={@total != 0} class="broken">
-            All entries should sum to zero, and they don't. Something wrote one side of a transfer.
+            Every balance should add up to 0, and they add up to {sats(@total)}. Something wrote one side of a transfer.
           </p>
         </section>
 

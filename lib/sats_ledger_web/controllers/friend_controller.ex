@@ -34,15 +34,51 @@ defmodule SatsLedgerWeb.FriendController do
     end
   end
 
-  # Body: {"tag": "ana#4821"}. Replies with the new friend (no balance).
+  # Body: {"tag": "ana#4821"}. Asks them to be friends. Replies 201 with
+  # `status: "requested"` while it waits for them, or 200 with
+  # `status: "friends"` when they already are, or had asked first.
   def add(conn, params) do
     with {:ok, id} <- own_account(conn),
-         {:ok, friend} <- Friends.add_by_tag(id, params["tag"]) do
+         {:ok, status, other} <- Friends.request_by_tag(id, params["tag"]) do
       conn
-      |> put_status(:created)
-      |> json(Map.delete(AccountJSON.show(%{account: friend, balance: nil}), :balance))
+      |> put_status(if status == :requested, do: :created, else: :ok)
+      |> json(Map.put(person(other), :status, status))
     end
   end
+
+  # The open requests: `incoming` to answer, `outgoing` waiting on others.
+  def requests(conn, _params) do
+    with {:ok, id} <- own_account(conn) do
+      %{incoming: incoming, outgoing: outgoing} = Friends.requests(id)
+
+      json(conn, %{
+        incoming: Enum.map(incoming, &person/1),
+        outgoing: Enum.map(outgoing, &person/1)
+      })
+    end
+  end
+
+  # Only the person asked may accept, so an agent key cannot: accepting
+  # someone lets the agent pay them. Agents can ask; their owner answers.
+  def accept(conn, %{"id" => from_id}) do
+    with {:ok, id} <- wallet_account(conn),
+         {:ok, from_id} <- parse_id(from_id),
+         {:ok, :friends} <- Friends.accept(id, from_id) do
+      json(conn, %{status: :friends})
+    end
+  end
+
+  # Declines a request you received, or cancels one you sent.
+  def remove_request(conn, %{"id" => other_id}) do
+    with {:ok, id} <- own_account(conn),
+         {:ok, other_id} <- parse_id(other_id),
+         :ok <- Friends.remove_request(id, other_id) do
+      send_resp(conn, :no_content, "")
+    end
+  end
+
+  defp person(account),
+    do: Map.delete(AccountJSON.show(%{account: account, balance: nil}), :balance)
 
   # A link to send someone who has no account yet. Whoever signs up with it
   # starts as the inviter's friend. Nothing is created, and no email is sent:
@@ -50,6 +86,16 @@ defmodule SatsLedgerWeb.FriendController do
   def invite(conn, _params) do
     with {:ok, id} <- own_account(conn) do
       conn |> put_status(:created) |> json(%{invite_url: SatsLedgerWeb.Session.invite_url(id)})
+    end
+  end
+
+  defp wallet_account(%{assigns: %{principal: {:session, id}}}), do: {:ok, id}
+  defp wallet_account(_conn), do: {:error, :forbidden}
+
+  defp parse_id(value) do
+    case Integer.parse(value) do
+      {id, ""} -> {:ok, id}
+      _ -> {:error, :not_found}
     end
   end
 

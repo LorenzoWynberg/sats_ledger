@@ -57,7 +57,7 @@ defmodule SatsLedgerWeb.MCP.Tools do
     %{
       name: "add_friend",
       description:
-        "Add a friend by their tag, such as ana#4821 (they tell you theirs). Friendship is mutual: you can then pay each other.",
+        "Ask someone to be friends by their tag, such as ana#4821 (they tell you theirs). They must accept in their wallet before either of you can pay the other; status says whether it is still requested or already friends. You cannot accept requests: your owner does that.",
       inputSchema: %{
         type: "object",
         properties: %{tag: %{type: "string", description: "Their tag, e.g. ana#4821"}},
@@ -146,8 +146,9 @@ defmodule SatsLedgerWeb.MCP.Tools do
   end
 
   def call("add_friend", args, %ApiKey{account_id: id}) do
-    with {:ok, friend} <- Friends.add_by_tag(id, args["tag"]) do
-      {:ok, Map.delete(AccountJSON.show(%{account: friend, balance: nil}), :balance)}
+    with {:ok, status, other} <- Friends.request_by_tag(id, args["tag"]) do
+      person = AccountJSON.show(%{account: other, balance: nil})
+      {:ok, person |> Map.delete(:balance) |> Map.put(:status, status)}
     end
   end
 

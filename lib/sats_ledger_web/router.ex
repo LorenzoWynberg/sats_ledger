@@ -66,6 +66,9 @@ defmodule SatsLedgerWeb.Router do
     get "/me", FriendController, :me
     patch "/me", FriendController, :rename
     post "/friends", FriendController, :add
+    get "/friend_requests", FriendController, :requests
+    post "/friend_requests/:id/accept", FriendController, :accept
+    delete "/friend_requests/:id", FriendController, :remove_request
     post "/invites", FriendController, :invite
   end
 end
