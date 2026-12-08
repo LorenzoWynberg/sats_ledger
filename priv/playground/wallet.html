@@ -530,6 +530,14 @@ $("register-form").addEventListener("submit", async (e) => {
   $("auth-invite").hidden = true; invite = null;
   signedIn(json.token);
 });
+// Back to a blank "Sign in", as after signing out: both forms emptied, so the
+// next person sees nothing of the last one's.
+function showSignIn() {
+  for (const form of ["signin-form", "register-form"]) $(form).reset();
+  $("signin-err").textContent = ""; $("register-err").textContent = "";
+  $("auth-invite").hidden = true; invite = null;
+  $("register-form").hidden = true; $("signin-form").hidden = false;
+}
 $("to-register").addEventListener("click", () => { $("signin-form").hidden = true; $("register-form").hidden = false; $("reg-name").focus(); });
 $("to-signin").addEventListener("click", () => { $("register-form").hidden = true; $("signin-form").hidden = false; $("signin-email").focus(); });
 
@@ -575,6 +583,8 @@ function signOut() {
   sessionStorage.removeItem(TAB);
   wallet = null; profile = null;
   clearScreens();
+  showSignIn();
+  history.replaceState(null, "", "/");
   start();
 }
 document.querySelectorAll(".signout").forEach((b) => b.addEventListener("click", signOut));
