@@ -52,6 +52,16 @@ defmodule SatsLedgerWeb.AccessTest do
 
       assert Ledger.balance(ctx.bob.id) == 0
     end
+
+    # A signed token can outlive its account (a reset database). It must read
+    # as signed out, a 401, so the wallet goes back to signing in.
+    test "a session for an account that no longer exists is 401", _ctx do
+      gone = account_fixture()
+      conn = session_conn(gone)
+      SatsLedger.Repo.delete!(gone)
+
+      assert json_response(get(conn, ~p"/api/me"), 401)
+    end
   end
 
   describe "a wallet (signed-in person)" do
