@@ -253,6 +253,12 @@ defmodule SatsLedger.Ledger do
 
   defp check_different_accounts(_transfer), do: :ok
 
+  # Dialyzer on Erlang/OTP 29 flags every `Multi.new()` call: Ecto builds the
+  # struct with an opaque `MapSet` inside, which that release's checker reads
+  # as a mismatch. That warning is a false positive in Ecto, not here, so it
+  # is turned off for this one function and only for opaque types.
+  @dialyzer {:no_opaque, transfer_multi: 3}
+
   # The whole transfer is one database transaction: if any step returns an
   # error, everything before it is rolled back and nothing is written.
   defp transfer_multi(changeset, transfer, authorization) do
