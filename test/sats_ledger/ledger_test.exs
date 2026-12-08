@@ -161,4 +161,11 @@ defmodule SatsLedger.LedgerTest do
       assert Ledger.balance(bob.id) == 100
     end
   end
+
+  describe "tags" do
+    test "keep accented letters as plain ones, so María is maria, not mara" do
+      assert account_fixture(%{name: "María José"}).tag =~ ~r/^mariajose#\d{4}$/
+      assert account_fixture(%{name: "Ñoño"}).tag =~ ~r/^nono#\d{4}$/
+    end
+  end
 end

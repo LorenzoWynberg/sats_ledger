@@ -151,6 +151,11 @@
   .pick button[aria-checked="true"] { border-color: var(--sat); background: var(--surface); }
   .pick .none { color: var(--muted); font-size: 15px; }
   .pick .none a { color: var(--ink); font-weight: 600; }
+  #to-search { margin-bottom: 10px; }
+  /* Search results: one row per friend instead of tiles */
+  .pick.rows { display: grid; gap: 4px; overflow: visible; }
+  .pick.rows button { display: flex; justify-items: start; align-items: center; gap: 12px; min-width: 0; text-align: left; padding: 8px 10px; }
+  .pick.rows button small { display: block; color: var(--muted); font-weight: 500; font-size: 13px; }
 
   .tagcard { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .tag { font: 600 20px var(--mono); margin: 2px 0; }
@@ -288,7 +293,9 @@
       <p class="hint" id="available" style="margin-bottom:16px"></p>
       <div class="field">
         <span class="label" id="to-label">To</span>
+        <input type="search" id="to-search" placeholder="Search your friends by name or tag" aria-label="Search your friends by name or tag" autocomplete="off" hidden>
         <div class="pick" id="pick" role="radiogroup" aria-labelledby="to-label"></div>
+        <p class="hint" id="pick-more"></p>
         <input type="hidden" id="to">
         <p class="hint" id="to-note"></p>
       </div>
@@ -873,7 +880,8 @@ function render(accounts) {
     $("balance").classList.remove("bump"); void $("balance").offsetWidth; $("balance").classList.add("bump");
   }
   const others = accounts.filter((a) => a.kind === "user" && a.id !== me.id);
-  if (!others.some((a) => String(a.id) === $("to").value)) $("to").value = others[0]?.id ?? "";
+  // Never guess who to pay, unless there is only one choice.
+  if (!others.some((a) => String(a.id) === $("to").value)) $("to").value = others.length === 1 ? others[0].id : "";
   renderPick(others);
   $("available").textContent = `You have ${fmt(me.balance)} sats${usd(me.balance) ? `, about ${usd(me.balance)}` : ""}.`;
   $("send").disabled = !others.length;
@@ -918,16 +926,52 @@ function noteRecipient() {
     ? `${f.name} hasn't set up their wallet yet. You can still pay: the sats wait in their account until they do.` : "";
 }
 
-function renderPick(friends) {
-  $("pick").innerHTML = friends.length
-    ? friends.map((f) => `<button type="button" role="radio" aria-checked="${String(f.id) === $("to").value}" data-id="${f.id}">${avatar(f)}${esc(f.name)}</button>`).join("")
-    : `<p class="none">No friends yet. <a href="#/friends">Add one</a> to pay them.</p>`;
+// With a few friends, all of them show as tiles. With many, the tiles are
+// the people you've paid or been paid by most recently, and a search box
+// finds anyone else. Whoever is picked always stays on screen.
+const TILES = 6;
+// Lowercase without accents, so "maria" finds "María".
+const fold = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+let friendsList = [];
+let recentIds = [];   // newest first, from the payments list
+
+function renderPick(friends = friendsList) {
+  friendsList = friends;
+  const picked = $("to").value;
+  const query = fold($("to-search").value.trim());
+  $("to-search").hidden = friends.length <= TILES;
+  $("pick").classList.toggle("rows", !!query);
+
+  if (!friends.length) {
+    $("pick").innerHTML = `<p class="none">No friends yet. <a href="#/friends">Add one</a> to pay them.</p>`;
+    $("pick-more").textContent = "";
+    return noteRecipient();
+  }
+
+  let shown;
+  if (query) {
+    shown = friends.filter((f) => fold(f.name).includes(query) || fold(f.tag || "").includes(query));
+  } else {
+    const rank = (f) => { const i = recentIds.indexOf(f.id); return i === -1 ? Infinity : i; };
+    shown = [...friends].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).slice(0, TILES);
+    const chosen = friends.find((f) => String(f.id) === picked);
+    if (chosen && !shown.includes(chosen)) shown = [chosen, ...shown.slice(0, TILES - 1)];
+  }
+
+  const tile = (f) => `<button type="button" role="radio" aria-checked="${String(f.id) === picked}" data-id="${f.id}">${avatar(f)}${
+    query ? `<span>${esc(f.name)}<small>${esc(f.tag)}</small></span>` : esc(f.name)}</button>`;
+  $("pick").innerHTML = shown.length ? shown.map(tile).join("") : `<p class="none">No friend matches “${esc(query)}”.</p>`;
+  $("pick-more").textContent = !query && friends.length > TILES ? `${friends.length - TILES} more. Search to find them.` : "";
   noteRecipient();
+  if (query) $("to-note").textContent = "";   // it names someone not on the list
 }
+$("to-search").addEventListener("input", () => renderPick());
+
 $("pick").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-id]");
   if (!b) return;
   $("to").value = b.dataset.id;
+  if ($("to-search").value) { $("to-search").value = ""; return renderPick(); }
   $("pick").querySelectorAll("button").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
   noteRecipient();
 });
@@ -990,6 +1034,9 @@ $("copy-invite").addEventListener("click", () => copyFrom($("copy-invite"), $("i
 async function loadPayments() {
   const { json } = await api("GET", "/api/transfers?limit=200");
   if (!json) return;
+  // People you've paid or been paid by, newest first, for the Pay tiles.
+  recentIds = [...new Set(json.data.map((t) => (t.to_id === me.id ? t.from_id : t.to_id)))];
+  renderPick();
   $("payments").innerHTML = json.data.length ? json.data.map((t) => {
     const inbound = t.to_id === me.id;
     const deposit = !directory.find((a) => a.id === t.from_id && a.kind === "user");
@@ -1051,6 +1098,7 @@ async function pay(to, amount, reference = crypto.randomUUID()) {
 
 $("send").addEventListener("click", async () => {
   const to = Number($("to").value), amount = Number($("amount").value);
+  if (!to) return result("bad", "Pick who to pay first.");
   if (!(amount > 0) || !Number.isInteger(amount)) return result("bad", "Enter a whole number of sats, more than zero.");
   if (!(await confirmPayment(`Send ${fmt(amount)} sats to ${nameOf(to)}.`))) return result("bad", "Not sent.");
   const { status, json } = await busy($("send"), () => pay(to, amount));
