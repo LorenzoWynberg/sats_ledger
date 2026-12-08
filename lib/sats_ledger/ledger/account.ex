@@ -106,10 +106,13 @@ defmodule SatsLedger.Ledger.Account do
   end
 
   # The name boiled down to lowercase letters and digits, plus 4 random
-  # digits so two people called Ana get different tags.
+  # digits so two people called Ana get different tags. NFD splits an
+  # accented letter into the letter and its accent ("í" into "i" + "´"), so
+  # the filter keeps "maria" from "María" instead of dropping the "í".
   defp put_tag(changeset) do
     base =
       (get_field(changeset, :name) || "")
+      |> String.normalize(:nfd)
       |> String.downcase()
       |> String.replace(~r/[^a-z0-9]/, "")
       |> String.slice(0, 16)
