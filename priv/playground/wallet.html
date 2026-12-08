@@ -127,8 +127,8 @@
       <h2>Your 12 words</h2>
       <p>These words are your wallet. They were made in this browser and are never sent anywhere: the server only learns a public key made from them.</p>
       <ol class="words" id="words"></ol>
-      <p class="warn">Write them down, in order, and keep them somewhere safe. Anyone with them can spend your sats. If you lose them and every device you unlocked, nobody can get your account back, not even an admin.</p>
-      <button class="btn" id="setup-wrote">I wrote them down</button>
+      <p class="warn">Write them down or save them in a password manager, in order, and keep them somewhere safe. Anyone with them can spend your sats. If you lose them and every device you unlocked, nobody can get your account back, not even an admin.</p>
+      <div class="row"><button class="btn" id="setup-wrote">I saved them</button><button type="button" class="btn quiet" id="copy-words">Copy words</button></div>
     </div>
     <form id="setup-confirm" hidden>
       <h2>Check your words</h2>
@@ -546,6 +546,13 @@ $("keys").addEventListener("click", async (e) => {
   if (!id) return;
   await api("DELETE", `/api/agent_keys/${id}`);
   loadKeys();
+});
+// Copies the 12 words, space-separated, ready to paste into a password manager.
+$("copy-words").addEventListener("click", async () => {
+  const words = [...$("words").querySelectorAll("li")].map((li) => li.textContent).join(" ");
+  await navigator.clipboard.writeText(words);
+  $("copy-words").textContent = "Copied";
+  setTimeout(() => ($("copy-words").textContent = "Copy words"), 1500);
 });
 $("copy-cmd").addEventListener("click", async () => {
   await navigator.clipboard.writeText($("mcp-cmd").textContent);
