@@ -31,6 +31,16 @@ concurrent payments to try to break the ledger). An admin's wallet has one
 more, **Admin**: everyone and their balances, adding sats (each deposit signed
 by the admin's wallet), and password reset links. (`/admin` leads to that tab.)
 
+Admins also get **http://localhost:4000/ledger**, the ledger live: every
+balance, the latest transfers, and the check that all entries sum to 0,
+updated the moment a payment commits. It is a Phoenix LiveView: one Elixir
+process per open page, holding the page's state on the server and pushing
+only what changed over a websocket. `Ledger.transfer` announces each new
+transfer on a PubSub topic after its transaction commits, and every open page
+is subscribed. A burst of payments is read from the database once, not once
+per payment: the page takes every transfer message already waiting in its
+mailbox before it reloads.
+
 `mix setup` also runs `priv/repo/seeds.exs`, which creates the **external
 account**. On a fresh database it is account `1`. It stands for the world
 outside the ledger and is the only account allowed to go negative. Use it as

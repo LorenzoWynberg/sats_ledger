@@ -80,6 +80,15 @@ defmodule SatsLedger.Ledger do
   end
 
   @doc """
+  The sum of every entry in the ledger. Each transfer writes one entry out
+  and one equal entry in, so this is always 0; anything else is a bug.
+  """
+  @spec entries_total() :: integer()
+  def entries_total do
+    Repo.one(from e in Entry, select: type(coalesce(sum(e.amount), 0), :integer))
+  end
+
+  @doc """
   The account's balance in sats: the sum of its entries, 0 when it has none.
   """
   @spec balance(integer()) :: integer()
@@ -172,10 +181,28 @@ defmodule SatsLedger.Ledger do
     # The function returns `{result, stop_metadata}`; `result` is passed back
     # to our caller unchanged.
     :telemetry.span([:sats_ledger, :transfer], %{amount: attrs[:amount]}, fn ->
-      result = do_transfer(attrs, idempotency_key, authorization)
+      result = attrs |> do_transfer(idempotency_key, authorization) |> announce()
       {result, stop_metadata(result)}
     end)
   end
+
+  @topic "ledger"
+
+  @doc """
+  Subscribes the calling process to new transfers: it receives
+  `{:transfer, transfer}` after each one commits. Replays are not announced,
+  since they move nothing.
+  """
+  def subscribe, do: Phoenix.PubSub.subscribe(SatsLedger.PubSub, @topic)
+
+  # Runs after the transaction has committed, so a subscriber that reads the
+  # database at once already sees the new rows.
+  defp announce({:ok, %Transfer{replayed: false} = transfer} = result) do
+    Phoenix.PubSub.broadcast(SatsLedger.PubSub, @topic, {:transfer, transfer})
+    result
+  end
+
+  defp announce(result), do: result
 
   # Metadata for the :stop event. Every outcome maps to an atom (a changeset
   # becomes :invalid) so a metric tagged by `result` has few distinct values.

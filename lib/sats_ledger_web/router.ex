@@ -5,6 +5,22 @@ defmodule SatsLedgerWeb.Router do
     plug :accepts, ["json"]
   end
 
+  # For the one LiveView page: a signed session cookie and a CSRF token,
+  # which the page sends back when its websocket connects.
+  pipeline :browser do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :protect_from_forgery
+    plug :put_root_layout, html: {SatsLedgerWeb.Layouts, :root}
+    plug :put_secure_browser_headers
+  end
+
+  scope "/", SatsLedgerWeb do
+    pipe_through :browser
+
+    live "/ledger", LedgerLive
+  end
+
   # Every route behind this needs `Authorization: Bearer <token>`: an `sk_`
   # key (admin or agent) or a wallet's session token.
   pipeline :authenticated do
