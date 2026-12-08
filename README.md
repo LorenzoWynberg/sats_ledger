@@ -127,8 +127,9 @@ need the person's 12 words or passkey, so an admin cannot use it to spend.
 
 **On a device.** The wallet can seal the 12 words with a passkey (its PRF
 secret becomes an AES-GCM key), so a fingerprint, face or PIN unlocks it next
-time. The unlocked key is kept only in the page's memory, never in storage,
-so reloading or closing the page locks the wallet again.
+time. Unlocking holds for the whole site (the wallet and the live ledger) in
+that tab only, and locks again on a hard reload, after 15 minutes without a
+click or key, on Lock or sign-out, or when the tab closes.
 
 **Agents.** In the wallet, a person names an agent and a daily limit and signs
 that grant; the server makes an `sk_` key for it and shows it once

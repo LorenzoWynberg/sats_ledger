@@ -383,7 +383,7 @@
     <section class="view" id="view-admin" aria-labelledby="admin-title" hidden>
       <h2 id="admin-title">Admin</h2>
       <p class="stat" id="admin-total"></p>
-      <p class="hint" style="margin:-8px 0 16px"><a href="/ledger" target="_blank" rel="noopener" class="linkish">Watch the ledger live</a> in a new tab, so this one stays unlocked: every balance and payment the moment it happens.</p>
+      <p class="hint" style="margin:-8px 0 16px"><a href="/ledger" class="linkish">Watch the ledger live</a>: every balance and payment the moment it happens.</p>
       <div class="card">
         <h3>Add sats</h3>
         <p class="hint" style="margin-bottom:12px">Money coming in from outside. Signed by your wallet, like a payment.</p>
@@ -417,14 +417,16 @@
 
 <script type="module">
 import * as keys from "/assets/keys.js";
+import * as unlock from "/assets/unlock.js";
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Number(n).toLocaleString("en-US");
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // Where things are kept. The vault is the words sealed by a passkey (useless
-// without it). The unsealed key is never stored: it lives only in this page's
-// memory, so a reload or a closed tab locks the wallet again.
+// without it). While unlocked, unlock.js keeps the words in this tab only,
+// across the site's pages; a hard reload, 15 idle minutes, Lock, signing out
+// or closing the tab locks it.
 const VAULT = "sats.vault";
 sessionStorage.removeItem("sats.tabWords");   // older versions kept the words here
 const SESSION = "sats.session";   // the sign-in token (12 hours); it reads, but cannot spend
@@ -498,6 +500,10 @@ async function signedIn(token) {
 // After signing in: make the words (the first time), or unlock them here.
 async function unlockStep() {
   if (!profile.public_key) return startSetup();
+  // Still unlocked from another page of the site, in this tab.
+  const saved = unlock.restore();
+  if (saved && await unlockWith(saved)) return openApp();
+  unlock.clear();
   const v = vault();
   if (v && v.publicKey === profile.public_key) {
     $("unlock-title").textContent = `Welcome back, ${profile.name}`;
@@ -562,7 +568,13 @@ $("reset-form").addEventListener("submit", async (e) => {
   $("reset-err").textContent = json?.errors?.password ? "Use at least 8 characters." : "This reset link was already used, or it's not valid. Ask an admin for a new one.";
 });
 
+let watchingIdle = false;
 async function openApp() {
+  unlock.save(keys.hex(wallet.entropy));
+  if (!watchingIdle) { watchingIdle = true; unlock.watchIdle(() => { if (wallet?.privateKey) lock(); }); }
+  // A page that sent us here to unlock (the live ledger) gets us back.
+  const next = unlock.takeNext();
+  if (next) return location.assign(next);
   show("app");
   if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/home");
   $("admin-tab").hidden = !wallet.admin;
@@ -583,6 +595,7 @@ function clearScreens() {
 
 // Lock: forget the key but stay signed in. Unlocking needs the passkey or words.
 function lock() {
+  unlock.clear();
   if (wallet) { delete wallet.privateKey; delete wallet.entropy; }
   clearScreens();
   unlockStep();
@@ -592,6 +605,7 @@ function lock() {
 // this device (useless without the passkey); "Forget this device" removes them.
 function signOut() {
   localStorage.removeItem(SESSION);
+  unlock.clear();
   wallet = null; profile = null;
   clearScreens();
   showSignIn();
@@ -909,10 +923,10 @@ async function loadAdmin() {
   const external = everyone.find((a) => a.kind === "external");
   const people = everyone.filter((a) => a.kind === "user");
   $("admin-total").innerHTML = `<strong>${people.length}</strong> people hold <strong>${fmt(Math.abs(external?.balance ?? 0))}</strong> sats, all added here.`;
-  $("everyone").innerHTML = people.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}${p.id === me.id ? " (you)" : ""}</div>
+  $("everyone").innerHTML = people.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}${p.id === wallet.accountId ? " (you)" : ""}</div>
       <div class="when">${esc(p.tag)}${p.set_up ? "" : " · no 12 words yet"}</div></div>
       <div class="bal">${fmt(p.balance)} sats</div>
-      ${p.id === me.id ? "" : `<button type="button" class="btn quiet" data-link="${p.id}">Reset link</button>`}</li>`).join("");
+      ${p.id === wallet.accountId ? "" : `<button type="button" class="btn quiet" data-link="${p.id}">Reset link</button>`}</li>`).join("");
   const keep = $("dep-to").value;
   $("dep-to").innerHTML = people.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.tag)})</option>`).join("");
   if (keep) $("dep-to").value = keep;
