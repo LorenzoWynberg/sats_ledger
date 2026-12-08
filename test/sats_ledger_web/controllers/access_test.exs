@@ -267,4 +267,64 @@ defmodule SatsLedgerWeb.AccessTest do
       assert json_response(post(ctx.admin, ~p"/api/invites", %{name: "x"}), 403)
     end
   end
+
+  describe "an admin's wallet" do
+    setup ctx do
+      admin = ctx.alice |> Ecto.Changeset.change(admin: true) |> SatsLedger.Repo.update!()
+      %{admin_wallet: session_conn(admin)}
+    end
+
+    defp deposit(conn, external, to, amount, key, signer) do
+      sig = b64(sign(signer.id, Signing.payment_message(external.id, to.id, amount, key)))
+      pay(conn, %{from_id: external.id, to_id: to.id, amount: amount, signature: sig}, key)
+    end
+
+    test "sees everyone and every balance, and says so in /api/me", ctx do
+      stranger = account_fixture(%{name: "stranger"})
+      %{"data" => all} = json_response(get(ctx.admin_wallet, ~p"/api/accounts?scope=all"), 200)
+      assert stranger.id in Enum.map(all, & &1["id"])
+      assert Enum.all?(all, &Map.has_key?(&1, "balance"))
+
+      assert %{"admin" => true} = json_response(get(ctx.admin_wallet, ~p"/api/me"), 200)
+      assert %{"admin" => false} = json_response(get(session_conn(ctx.bob), ~p"/api/me"), 200)
+    end
+
+    test "makes deposits it signed; an unsigned or forged one is refused", ctx do
+      assert json_response(
+               deposit(ctx.admin_wallet, ctx.external, ctx.bob, 70, "d-1", ctx.alice),
+               201
+             )
+
+      assert Ledger.balance(ctx.bob.id) == 70
+
+      # Signed by someone else's key: a stolen session alone cannot mint sats.
+      assert %{"errors" => %{"detail" => "invalid_signature"}} =
+               json_response(
+                 deposit(ctx.admin_wallet, ctx.external, ctx.bob, 70, "d-2", ctx.bob),
+                 422
+               )
+
+      assert Ledger.balance(ctx.bob.id) == 70
+    end
+
+    test "adds people and makes setup links", ctx do
+      %{"id" => id} =
+        json_response(post(ctx.admin_wallet, ~p"/api/accounts", %{name: "dora"}), 201)
+
+      assert %{"setup_code" => _} =
+               json_response(post(ctx.admin_wallet, ~p"/api/accounts/#{id}/setup_code"), 201)
+    end
+
+    test "a wallet that is not an admin's, or an admin's agent, gets none of it", ctx do
+      bob_wallet = session_conn(ctx.bob)
+      assert json_response(get(bob_wallet, ~p"/api/accounts?scope=all"), 403)
+      assert json_response(deposit(bob_wallet, ctx.external, ctx.bob, 5, "d-3", ctx.bob), 403)
+      assert json_response(post(bob_wallet, ~p"/api/accounts", %{name: "x"}), 403)
+
+      agent = agent_conn(ctx.alice)
+      assert json_response(get(agent, ~p"/api/accounts?scope=all"), 403)
+      assert json_response(post(agent, ~p"/api/accounts", %{name: "x"}), 403)
+      assert Ledger.balance(ctx.bob.id) == 0
+    end
+  end
 end

@@ -115,7 +115,7 @@
   .btn.wide { width: 100%; padding: 12px; }
 
   .tabs { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--line);
-          display: grid; grid-template-columns: repeat(4, 1fr); max-width: 600px; margin: 0 auto;
+          display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; max-width: 600px; margin: 0 auto;
           padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
   @media (min-width: 640px) { .tabs { bottom: 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: 0 6px 24px rgba(22, 33, 58, .12); } }
   .tabs a { display: grid; justify-items: center; gap: 2px; padding: 6px 0; color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; border-radius: var(--radius-sm); }
@@ -144,6 +144,12 @@
   .inline { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; margin-bottom: 14px; }
   .inline .field { margin: 0; }
   .view .err { color: var(--out); font-size: 15px; margin: 0; }
+  .stat { color: var(--muted); margin: 0 0 16px; }
+  .stat strong { color: var(--ink); }
+  .list .bal { font-weight: 700; white-space: nowrap; }
+  .deposit { display: grid; grid-template-columns: 1fr 140px auto; gap: 10px; align-items: end; }
+  @media (max-width: 520px) { .deposit { grid-template-columns: 1fr; } }
+  .deposit .field { margin: 0; }
 </style>
 </head>
 <body>
@@ -328,11 +334,43 @@
       <button type="button" class="btn quiet wide" id="lock">Lock wallet</button>
     </section>
 
+    <!-- Admin: only for an admin's wallet -->
+    <section class="view" id="view-admin" aria-labelledby="admin-title" hidden>
+      <h2 id="admin-title">Admin</h2>
+      <p class="stat" id="admin-total"></p>
+      <div class="card">
+        <h3>Add sats</h3>
+        <p class="hint" style="margin-bottom:12px">Money coming in from outside. Signed by your wallet, like a payment.</p>
+        <form class="deposit" id="deposit">
+          <label class="field"><span>To</span><select id="dep-to"></select></label>
+          <label class="field"><span>Sats</span><input id="dep-amount" type="number" min="1" step="1" value="100000" required></label>
+          <button class="btn">Add</button>
+        </form>
+      </div>
+      <div class="card">
+        <form class="inline" id="new-person" style="margin:0">
+          <label class="field"><span>Add a person</span><input id="person-name" placeholder="Their name" maxlength="255" required></label>
+          <button class="btn quiet">Add</button>
+        </form>
+      </div>
+      <div class="result" id="admin-result" role="status" hidden></div>
+      <div class="made card" id="admin-link-box" hidden>
+        <div class="copyrow">
+          <span class="label" id="admin-link-label"></span>
+          <button type="button" class="btn quiet" id="copy-admin-link">Copy</button>
+        </div>
+        <pre id="admin-link"></pre>
+      </div>
+      <h3>Everyone</h3>
+      <ul class="list" id="everyone"></ul>
+    </section>
+
     <nav class="tabs" aria-label="Wallet">
       <a href="#/home" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z"/></svg>Home</a>
       <a href="#/pay" data-tab="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13M12 6l6 6-6 6"/></svg>Pay</a>
       <a href="#/friends" data-tab="friends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .6 3.2 2.4 3.5 5.2"/></svg>Friends</a>
       <a href="#/me" data-tab="me"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.2 4-6.5 8-6.5s7.2 2.3 8 6.5"/></svg>Me</a>
+      <a href="#/admin" data-tab="admin" id="admin-tab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/></svg>Admin</a>
     </nav>
   </div>
 </div>
@@ -364,9 +402,11 @@ function show(id) {
 
 // The app's tabs live in the URL (#/home, #/pay, ...), so Back works and a
 // reload stays where you were.
-const tabs = ["home", "pay", "friends", "me"];
+const tabs = ["home", "pay", "friends", "me", "admin"];
 function showTab() {
-  const tab = tabs.find((t) => location.hash === `#/${t}`) || "home";
+  let tab = tabs.find((t) => location.hash === `#/${t}`) || "home";
+  if (tab === "admin" && !wallet.admin) tab = "home";
+  if (tab === "admin") loadAdmin();
   for (const t of tabs) $(`view-${t}`).hidden = t !== tab;
   document.querySelectorAll(".tabs a").forEach((a) => {
     if (a.dataset.tab === tab) a.setAttribute("aria-current", "page");
@@ -411,6 +451,10 @@ async function signIn(entropy) {
 async function openApp() {
   show("app");
   if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/home");
+  // Whether this account is an admin's: then the wallet gets an Admin tab.
+  const { json: profile } = await api("GET", "/api/me");
+  wallet.admin = !!profile?.admin;
+  $("admin-tab").hidden = !wallet.admin;
   showTab();
   await loadPrice();
   await refresh();
@@ -423,6 +467,7 @@ function lock() {
   // Clear what the last person saw, the one-time agent key above all.
   $("mcp-cmd").textContent = ""; $("made").hidden = true; $("result").hidden = true;
   $("invite-url").textContent = ""; $("invited").hidden = true; $("friend-err").textContent = "";
+  $("admin-link").textContent = ""; $("admin-link-box").hidden = true; $("admin-result").hidden = true; $("admin-tab").hidden = true;
   $("out-rush").textContent = ""; $("out-storm").textContent = "";
   start();
 }
@@ -693,6 +738,70 @@ $("amount").addEventListener("input", updateUsdHint);
 $("chips").addEventListener("click", (e) => { if (e.target.dataset.v) { $("amount").value = e.target.dataset.v; updateUsdHint(); } });
 $("lock").addEventListener("click", lock);
 
+// ---- Admin -----------------------------------------------------------------------
+let everyone = [];
+
+async function loadAdmin() {
+  const { status, json } = await api("GET", "/api/accounts?scope=all");
+  if (status !== 200) return;
+  everyone = json.data;
+  const external = everyone.find((a) => a.kind === "external");
+  const people = everyone.filter((a) => a.kind === "user");
+  $("admin-total").innerHTML = `<strong>${people.length}</strong> people hold <strong>${fmt(-(external?.balance ?? 0))}</strong> sats, all added here.`;
+  $("everyone").innerHTML = people.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}${p.id === me.id ? " (you)" : ""}</div>
+      <div class="when">${esc(p.tag)} · ${p.set_up ? "set up" : "not set up yet"}</div></div>
+      <div class="bal">${fmt(p.balance)} sats</div>
+      ${p.set_up ? "" : `<button type="button" class="btn quiet" data-link="${p.id}">Setup link</button>`}</li>`).join("");
+  const keep = $("dep-to").value;
+  $("dep-to").innerHTML = people.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.tag)})</option>`).join("");
+  if (keep) $("dep-to").value = keep;
+}
+
+function adminResult(kind, text) {
+  $("admin-result").hidden = false;
+  $("admin-result").className = `result ${kind}`;
+  $("admin-result").textContent = text;
+}
+
+async function showSetupLink(account) {
+  const { status, json } = await api("POST", `/api/accounts/${account.id}/setup_code`);
+  if (status !== 201) return adminResult("bad", `${account.name} has already set up their wallet.`);
+  $("admin-link-label").textContent = `Setup link for ${account.name}. It works once; making a new one cancels this one.`;
+  $("admin-link").textContent = `${location.origin}/#setup=${json.setup_code}`;
+  $("admin-link-box").hidden = false;
+}
+
+// A deposit is a payment from the external account, signed with this
+// admin's own wallet key, so the server can tell the admin really sent it.
+$("deposit").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const external = everyone.find((a) => a.kind === "external");
+  const to = Number($("dep-to").value), amount = Number($("dep-amount").value);
+  const reference = crypto.randomUUID();
+  const signature = await keys.sign(wallet.privateKey, keys.messages.payment(external.id, to, amount, reference));
+  const { status } = await api("POST", "/api/transfers", { from_id: external.id, to_id: to, amount, signature }, reference);
+  const name = everyone.find((a) => a.id === to)?.name;
+  if (status === 201) adminResult("good", `Added ${fmt(amount)} sats to ${name}.`);
+  else adminResult("bad", "That deposit didn't go through.");
+  loadAdmin(); refresh();
+});
+
+$("new-person").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { status, json } = await api("POST", "/api/accounts", { name: $("person-name").value.trim() });
+  if (status !== 201) return adminResult("bad", "Give the person a name.");
+  $("person-name").value = "";
+  adminResult("good", `Added ${json.name} (${json.tag}). Send them the link below.`);
+  await showSetupLink(json);
+  loadAdmin();
+});
+
+$("everyone").addEventListener("click", (e) => {
+  const id = Number(e.target.dataset.link);
+  if (id) showSetupLink(everyone.find((a) => a.id === id));
+});
+$("copy-admin-link").addEventListener("click", () => copyFrom($("copy-admin-link"), $("admin-link").textContent, "Copy"));
+
 // ---- Try to break it -----------------------------------------------------------
 const tests = {
   async rush() {
@@ -772,7 +881,11 @@ async function start() {
 wordlist = await keys.loadWordlist();
 start();
 // Payments made elsewhere (by an agent, or another person) show up within seconds.
-setInterval(() => { if (wallet && !$("app").hidden) refresh(); }, 5000);
+setInterval(() => {
+  if (!wallet || $("app").hidden) return;
+  refresh();
+  if (!$("view-admin").hidden) loadAdmin();
+}, 5000);
 setInterval(() => { if (wallet) loadPrice(); }, 30000);
 </script>
 </body>

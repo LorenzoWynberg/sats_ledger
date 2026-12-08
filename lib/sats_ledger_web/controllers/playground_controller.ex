@@ -1,16 +1,16 @@
 defmodule SatsLedgerWeb.PlaygroundController do
   use SatsLedgerWeb, :controller
 
-  # Two plain HTML pages with their own JavaScript; there are no templates in
-  # this app, so each is sent as a file. `app_dir` finds `priv/` both in
-  # development and in a release. Neither page holds any data: each asks for
-  # a key and calls the JSON API with it.
+  # One plain HTML page with its own JavaScript; there are no templates in
+  # this app, so it is sent as a file. `app_dir` finds `priv/` both in
+  # development and in a release. The page holds no data: it signs in with
+  # the person's wallet key and calls the JSON API.
 
-  @doc "The wallet: one account, signed in with that account's key."
+  @doc "The wallet. An admin's wallet also has the admin tab."
   def wallet(conn, _params), do: send_page(conn, "wallet.html")
 
-  @doc "The admin console: every account, signed in with an admin key."
-  def admin(conn, _params), do: send_page(conn, "admin.html")
+  @doc "Admin is a tab in an admin's own wallet now; the old address leads there."
+  def admin(conn, _params), do: redirect(conn, to: "/#/admin")
 
   # The few files the pages load. Only these names are served, so a request
   # cannot reach any other file under priv/.

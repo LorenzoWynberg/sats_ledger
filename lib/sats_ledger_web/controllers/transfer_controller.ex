@@ -30,8 +30,8 @@ defmodule SatsLedgerWeb.TransferController do
   def create(conn, params) do
     attrs = %{from_id: params["from_id"], to_id: params["to_id"], amount: params["amount"]}
 
-    with {:ok, authorization} <- authorization(conn.assigns.principal, params),
-         {:ok, key} <- idempotency_key(conn),
+    with {:ok, key} <- idempotency_key(conn),
+         {:ok, authorization} <- authorization(conn.assigns.principal, params, attrs, key),
          {:ok, transfer} <- Ledger.transfer(attrs, key, authorization) do
       # 201 for a new transfer; 200 when the key was already used for this
       # same request (same sender, receiver and amount) and the stored
@@ -45,17 +45,32 @@ defmodule SatsLedgerWeb.TransferController do
   end
 
   # What lets this caller move the sats; Ledger.transfer/3 checks it.
-  #   admin:   deposits only (from the external account)
-  #   wallet:  the owner's signature of this payment, in "signature"
-  #   agent:   its key, within the limit the owner granted
-  defp authorization({:admin, _key}, _params), do: {:ok, :deposit}
-  defp authorization({:agent, key}, _params), do: {:ok, {:agent, key}}
+  #   admin key:     deposits only (from the external account)
+  #   wallet:        the owner's signature of this payment, in "signature"
+  #   admin wallet:  also deposits, each signed by the admin's wallet
+  #   agent:         its key, within the limit the owner granted
+  defp authorization({:admin, _key}, _params, _attrs, _idempotency_key), do: {:ok, :deposit}
+  defp authorization({:agent, key}, _params, _attrs, _idempotency_key), do: {:ok, {:agent, key}}
 
-  defp authorization({:session, _account_id}, params) do
-    case Signing.decode(params["signature"]) do
-      {:ok, sig} -> {:ok, {:signature, sig}}
+  defp authorization({:session, _account_id} = principal, params, attrs, key) do
+    with {:ok, sig} <- decode(params["signature"]) do
+      if from_external?(attrs.from_id) do
+        with :ok <- Auth.authorize_signed_deposit(principal, attrs, key, sig), do: {:ok, :deposit}
+      else
+        {:ok, {:signature, sig}}
+      end
+    end
+  end
+
+  defp decode(value) do
+    case Signing.decode(value) do
+      {:ok, sig} -> {:ok, sig}
       :error -> {:error, :invalid_signature}
     end
+  end
+
+  defp from_external?(id) do
+    match?({:ok, %{kind: "external"}}, Ledger.get_account(id))
   end
 
   defp idempotency_key(conn) do

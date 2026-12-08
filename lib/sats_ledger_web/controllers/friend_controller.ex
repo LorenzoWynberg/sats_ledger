@@ -11,10 +11,21 @@ defmodule SatsLedgerWeb.FriendController do
 
   action_fallback SatsLedgerWeb.FallbackController
 
+  # `admin` tells the wallet whether to show its admin tab. It may only do
+  # anything with it from a wallet session: an agent is never an admin.
   def me(conn, _params) do
     with {:ok, id} <- own_account(conn),
          {:ok, account} <- Ledger.get_account(id) do
-      json(conn, AccountJSON.show(%{account: account, balance: Ledger.balance(id)}))
+      admin? = Auth.authorize_admin(conn.assigns.principal) == :ok
+
+      json(
+        conn,
+        Map.put(
+          AccountJSON.show(%{account: account, balance: Ledger.balance(id)}),
+          :admin,
+          admin?
+        )
+      )
     end
   end
 

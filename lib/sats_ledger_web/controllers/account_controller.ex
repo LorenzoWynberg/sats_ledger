@@ -8,6 +8,14 @@ defmodule SatsLedgerWeb.AccountController do
 
   # An admin sees every account. A person, or their agent, sees themselves and
   # their friends (the people they can pay), and only their own balance.
+  #
+  # `?scope=all` is for an admin's wallet: every account, every balance.
+  def index(conn, %{"scope" => "all"}) do
+    with :ok <- Auth.authorize_admin(conn.assigns.principal) do
+      render(conn, :index, accounts: Ledger.list_accounts())
+    end
+  end
+
   def index(conn, _params) do
     principal = conn.assigns.principal
 

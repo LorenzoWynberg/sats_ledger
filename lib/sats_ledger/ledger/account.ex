@@ -20,6 +20,8 @@ defmodule SatsLedger.Ledger.Account do
     # name, when the account is created; it never changes, so a tag someone
     # was given keeps pointing at the same person after a rename.
     field :tag, :string
+    # Never cast from input: granted only with `mix sats.admin`.
+    field :admin, :boolean, default: false
     # See SatsLedger.Signing. NULL until the person sets up their wallet.
     field :public_key, :binary
     field :setup_code_hash, :binary, redact: true

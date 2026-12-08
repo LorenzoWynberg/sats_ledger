@@ -8,7 +8,9 @@ defmodule SatsLedger.Auth do
       everything, but cannot send from anyone's account: that needs the
       owner's signature, which only their wallet can make.
     * `{:session, account_id}`: a person signed in to their wallet. Reads their
-      own account; each payment they send is signed separately.
+      own account; each payment they send is signed separately. If their
+      account is an admin's (`mix sats.admin`), they may also do what an admin
+      key does, and each deposit they make is signed by their wallet too.
     * `{:agent, key}`: an agent key the account's owner granted in their
       wallet. Reads that account and sends from it within a daily limit.
 
@@ -206,10 +208,50 @@ defmodule SatsLedger.Auth do
     end
   end
 
-  @doc "Admin-only actions: creating accounts, setup codes and deposits."
+  @doc """
+  Admin-only actions: creating accounts, setup codes, deposits and seeing
+  everyone. An admin key, or the wallet of an admin account. The flag is read
+  from the database on every request, so taking it away works at once, even
+  for a session already open. An agent never has it, whoever its owner is.
+  """
   @spec authorize_admin(principal()) :: :ok | {:error, :forbidden}
   def authorize_admin({:admin, _key}), do: :ok
+
+  def authorize_admin({:session, id}) do
+    if Repo.exists?(from a in Account, where: a.id == ^id and a.admin),
+      do: :ok,
+      else: {:error, :forbidden}
+  end
+
   def authorize_admin(_principal), do: {:error, :forbidden}
+
+  @doc """
+  Checks a deposit made from an admin's wallet: the admin must have signed
+  exactly this payment (from the external account, to, amount and
+  idempotency key) with their wallet key, the same way a person signs a
+  payment. A stolen session token alone cannot mint sats.
+  """
+  @spec authorize_signed_deposit(principal(), map(), String.t(), binary()) ::
+          :ok | {:error, :forbidden | :invalid_signature}
+  def authorize_signed_deposit({:session, id} = principal, attrs, idempotency_key, sig) do
+    message = Signing.payment_message(attrs.from_id, attrs.to_id, attrs.amount, idempotency_key)
+
+    with :ok <- authorize_admin(principal),
+         {:ok, %Account{public_key: public_key}} <- Ledger.get_account(id) do
+      if Signing.valid?(message, sig, public_key), do: :ok, else: {:error, :invalid_signature}
+    end
+  end
+
+  def authorize_signed_deposit(_principal, _attrs, _key, _sig), do: {:error, :forbidden}
+
+  @doc "Grants or takes away admin rights, by the account's tag (`mix sats.admin`)."
+  @spec set_admin(String.t(), boolean()) :: {:ok, Account.t()} | {:error, :not_found}
+  def set_admin(tag, admin?) do
+    case Repo.get_by(Account, tag: String.downcase(tag), kind: "user") do
+      nil -> {:error, :not_found}
+      account -> {:ok, account |> Ecto.Changeset.change(admin: admin?) |> Repo.update!()}
+    end
+  end
 
   defp new_token(prefix),
     do: prefix <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)

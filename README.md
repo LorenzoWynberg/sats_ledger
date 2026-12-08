@@ -16,23 +16,22 @@ mix setup          # fetch deps, create + migrate the database, run the seeds
 mix phx.server     # serves http://localhost:4000
 ```
 
-Then make yourself an admin key (it is printed once, and only its hash is
-stored):
+Then make yourself the first admin. This creates your account and prints the
+link that sets up your wallet:
 
 ```sh
-mix sats.key admin "your name"
+mix sats.admin new "your name"
 ```
 
-Two pages call the JSON API documented below:
-
-- **http://localhost:4000/admin**, the admin console (sign in with the admin
-  key): add people, deposit sats, send each person a setup link, and watch every
-  payment with a live check that every sat is accounted for.
-- **http://localhost:4000**, the wallet. A person opens their setup link, gets
-  12 words made in their browser, and from then on unlocks with a passkey (or
-  types the words on a new device). They send signed payments, give AI agents
-  keys with a daily limit, and can fire bursts of concurrent payments to try to
-  break the ledger.
+Everything happens in one page, **http://localhost:4000**, the wallet. A person
+opens their setup link, gets 12 words made in their browser, and from then on
+unlocks with a passkey (or types the words on a new device). Its tabs: **Home**
+(balance and activity), **Pay**, **Friends** (your tag, adding and inviting
+friends), and **Me** (your name, AI agent keys with a daily limit, and bursts
+of concurrent payments to try to break the ledger). An admin's wallet has one
+more, **Admin**: everyone and their balances, adding people with a setup link,
+and adding sats, each deposit signed by the admin's wallet. Make an existing
+account an admin with `mix sats.admin <tag>`. (`/admin` leads to that tab.)
 
 `mix setup` also runs `priv/repo/seeds.exs`, which creates the **external
 account**. On a fresh database it is account `1`. It stands for the world
@@ -81,7 +80,8 @@ funds check:
 
 | Caller | How they prove it | Reads | Sends |
 |---|---|---|---|
-| Admin | an admin key, `mix sats.key admin "name"` | every account | deposits only (from the external account); creates accounts and setup links |
+| Admin | their own wallet, if the account is an admin's (`mix sats.admin`) | every account | deposits only (from the external account), each signed by their wallet; creates accounts and setup links |
+| Script | an admin key, `mix sats.key admin "name"`, for curl and automation | every account | the same as an admin, without signing |
 | Person | their wallet: an Ed25519 key made from 12 words, in the browser | their own account; their friends' names | to their friends, each payment signed with their key |
 | Agent | an agent key the person made in their wallet | the person's account; their friends' names | to the person's friends, up to a daily limit the person signed |
 
