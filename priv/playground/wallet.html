@@ -101,6 +101,8 @@
   .newkey { display: grid; grid-template-columns: 1fr 150px auto; gap: 10px; align-items: end; }
   @media (max-width: 520px) { .newkey { grid-template-columns: 1fr; } }
   .newkey .field { margin: 0; }
+  .ok-note { color: var(--in); font-size: 15px; margin: 6px 0 0; }
+  .ok-note:empty, .err:empty { display: none; }
   .made { margin-top: 16px; }
 
   /* The app: one view at a time, a tab bar at the bottom */
@@ -270,7 +272,7 @@
       </div>
       <div class="field">
         <label class="label" for="amount">Amount</label>
-        <div class="amount-in"><input id="amount" type="number" inputmode="numeric" min="1" step="1" value="1000"><em>sats</em></div>
+        <div class="amount-in"><input id="amount" type="number" inputmode="numeric" min="1" step="1" placeholder="0"><em>sats</em></div>
         <p class="hint" id="amount-usd"></p>
         <div class="chips" id="chips">
           <button type="button" data-v="1000">1,000</button>
@@ -305,6 +307,7 @@
           <button class="btn quiet">Make a link</button>
         </form>
         <p class="err" id="friend-err" role="alert"></p>
+        <p class="ok-note" id="friend-ok" role="status"></p>
         <div class="made" id="invited" hidden>
           <div class="copyrow">
             <span class="label" id="invited-label"></span>
@@ -323,6 +326,7 @@
           <label class="field"><span>Your name</span><input id="my-name" maxlength="255" required></label>
           <button class="btn quiet">Save</button>
         </form>
+        <p class="ok-note" id="rename-ok" role="status"></p>
         <p class="hint">Your tag, <span class="tag small" id="my-tag-2"></span>, stays the same when you change your name.</p>
       </div>
 
@@ -335,6 +339,7 @@
           <label class="field"><span>Daily limit (sats)</span><input id="agent-limit" type="number" min="1" step="1" value="10000" required></label>
           <button class="btn">Create key</button>
         </form>
+        <p class="err" id="newkey-err" role="alert"></p>
         <div class="made" id="made" hidden>
           <div class="copyrow">
             <span class="label">Run this in a terminal to connect Claude Code. The key is shown once.</span>
@@ -356,7 +361,7 @@
           </div>
           <div class="test">
             <h4>Impatient app</h4>
-            <p>The amount in Pay, sent 20 times at once with the same reference, the way a flaky connection retries. It should be paid once.</p>
+            <p>One sat, sent 20 times at once with the same reference, the way a flaky connection retries. It should be paid once.</p>
             <button class="btn quiet" data-test="storm">Retry 20 times</button>
             <div class="out" id="out-storm"></div>
           </div>
@@ -376,7 +381,7 @@
         <p class="hint" style="margin-bottom:12px">Money coming in from outside. Signed by your wallet, like a payment.</p>
         <form class="deposit" id="deposit">
           <label class="field"><span>To</span><select id="dep-to"></select></label>
-          <label class="field"><span>Sats</span><input id="dep-amount" type="number" min="1" step="1" value="100000" required></label>
+          <label class="field"><span>Sats</span><input id="dep-amount" type="number" min="1" step="1" placeholder="100000" required></label>
           <button class="btn">Add</button>
         </form>
       </div>
@@ -436,6 +441,8 @@ function showTab() {
   if (tab === "admin" && !wallet.admin) tab = "home";
   if (tab === "admin") loadAdmin();
   for (const t of tabs) $(`view-${t}`).hidden = t !== tab;
+  // Messages belong to what you just did; coming back to a tab starts clean.
+  $("result").hidden = true; $("admin-result").hidden = true; $("friend-err").textContent = "";
   document.querySelectorAll(".tabs a").forEach((a) => {
     if (a.dataset.tab === tab) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -758,16 +765,20 @@ async function copyFrom(button, text, label) {
 
 $("rename").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const { status } = await api("PATCH", "/api/me", { name: $("my-name").value.trim() });
-  if (status === 200) { $("my-name").blur(); refresh(); }
+  const { status } = await busy($("rename"), () => api("PATCH", "/api/me", { name: $("my-name").value.trim() }));
+  if (status === 200) { $("my-name").blur(); note("rename-ok", "Saved."); refresh(); }
 });
 $("copy-tag").addEventListener("click", () => copyFrom($("copy-tag"), me.tag, "Copy"));
 
 $("add-friend").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("friend-err").textContent = "";
-  const { status, json } = await api("POST", "/api/friends", { tag: $("friend-tag").value });
-  if (status === 201) { $("friend-tag").value = ""; $("to").value = String(json.id); return refresh(); }
+  const { status, json } = await busy($("add-friend"), () => api("POST", "/api/friends", { tag: $("friend-tag").value }));
+  if (status === 201) {
+    $("friend-tag").value = ""; $("to").value = String(json.id);
+    note("friend-ok", `${json.name} is now your friend.`);
+    return refresh();
+  }
   $("friend-err").textContent = status === 404 ? "No one has that tag. Check it with your friend."
     : json?.errors?.detail === "same_account" ? "That's your own tag." : "Couldn't add them. Try again.";
 });
@@ -775,7 +786,7 @@ $("add-friend").addEventListener("submit", async (e) => {
 $("invite").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("friend-err").textContent = "";
-  const { status, json } = await api("POST", "/api/invites");
+  const { status, json } = await busy($("invite"), () => api("POST", "/api/invites"));
   if (status !== 201) return ($("friend-err").textContent = "Couldn't make a link. Try again.");
   $("invited-label").textContent = "Send this link to them however you like. It's good for a week.";
   $("invite-url").textContent = json.invite_url;
@@ -817,6 +828,21 @@ function updateUsdHint() {
   $("amount-usd").textContent = n > 0 && price ? `About ${usd(n)}` : "";
 }
 
+// Runs a form's request with its buttons disabled, so a double click can't
+// send it twice, and turns them back on whatever happens.
+async function busy(el, fn) {
+  const buttons = el.tagName === "BUTTON" ? [el] : [...el.querySelectorAll("button")];
+  buttons.forEach((b) => (b.disabled = true));
+  try { return await fn(); } finally { buttons.forEach((b) => (b.disabled = false)); }
+}
+
+// A short note that clears itself.
+function note(id, text) {
+  $(id).textContent = text;
+  clearTimeout(note[id]);
+  note[id] = setTimeout(() => ($(id).textContent = ""), 3000);
+}
+
 function result(kind, text) {
   const r = $("result");
   r.hidden = false; r.className = `result ${kind}`; r.textContent = text;
@@ -833,16 +859,18 @@ async function pay(to, amount, reference = crypto.randomUUID()) {
 $("send").addEventListener("click", async () => {
   const to = Number($("to").value), amount = Number($("amount").value);
   if (!(amount > 0) || !Number.isInteger(amount)) return result("bad", "Enter a whole number of sats, more than zero.");
-  $("send").disabled = true;
-  const { status, json } = await pay(to, amount);
-  $("send").disabled = false;
-  if (status === 201) result("good", `Sent ${fmt(amount)} sats to ${nameOf(to)}.`);
+  const { status, json } = await busy($("send"), () => pay(to, amount));
+  if (status === 201) {
+    result("good", `Sent ${fmt(amount)} sats to ${nameOf(to)}.`);
+    $("amount").value = ""; updateUsdHint();
+  }
   else if (json?.errors?.detail === "insufficient_funds") result("bad", `You have ${fmt(me.balance)} sats, so ${fmt(amount)} can't be sent.`);
   else result("bad", "That payment didn't go through. Check the amount and try again.");
   refresh();
 });
-$("amount").addEventListener("input", updateUsdHint);
-$("chips").addEventListener("click", (e) => { if (e.target.dataset.v) { $("amount").value = e.target.dataset.v; updateUsdHint(); } });
+// Starting the next payment clears the last one's message.
+$("amount").addEventListener("input", () => { $("result").hidden = true; updateUsdHint(); });
+$("chips").addEventListener("click", (e) => { if (e.target.dataset.v) { $("amount").value = e.target.dataset.v; $("result").hidden = true; updateUsdHint(); } });
 $("lock").addEventListener("click", lock);
 
 // ---- Admin -----------------------------------------------------------------------
@@ -885,14 +913,17 @@ $("deposit").addEventListener("submit", async (e) => {
   const external = everyone.find((a) => a.kind === "external");
   const to = Number($("dep-to").value), amount = Number($("dep-amount").value);
   const reference = crypto.randomUUID();
-  const signature = await keys.sign(wallet.privateKey, keys.messages.payment(external.id, to, amount, reference));
-  const { status } = await api("POST", "/api/transfers", { from_id: external.id, to_id: to, amount, signature }, reference);
+  const { status } = await busy($("deposit"), async () => {
+    const signature = await keys.sign(wallet.privateKey, keys.messages.payment(external.id, to, amount, reference));
+    return api("POST", "/api/transfers", { from_id: external.id, to_id: to, amount, signature }, reference);
+  });
   const name = everyone.find((a) => a.id === to)?.name;
-  if (status === 201) adminResult("good", `Added ${fmt(amount)} sats to ${name}.`);
+  if (status === 201) { adminResult("good", `Added ${fmt(amount)} sats to ${name}.`); $("dep-amount").value = ""; }
   else adminResult("bad", "That deposit didn't go through.");
   loadAdmin(); refresh();
 });
 
+$("dep-amount").addEventListener("input", () => ($("admin-result").hidden = true));
 $("everyone").addEventListener("click", (e) => {
   const id = Number(e.target.dataset.link);
   if (id) showResetLink(everyone.find((a) => a.id === id));
@@ -911,7 +942,9 @@ const tests = {
     $("out-rush").textContent = `${ok} of 10 went through (${fmt(amount)} sats each), ${10 - ok} refused. Your balance is ${fmt(me.balance)}, never below zero.`;
   },
   async storm() {
-    const to = Number($("to").value), amount = Number($("amount").value), reference = crypto.randomUUID();
+    // A fixed small amount: this test is about retries, not the balance.
+    const to = Number($("to").value), amount = 1, reference = crypto.randomUUID();
+    if (!to || me.balance < 1) return ($("out-storm").textContent = "You need some sats and someone to pay first.");
     $("out-storm").textContent = "Sending…";
     const results = await Promise.all(Array.from({ length: 20 }, () => pay(to, amount, reference)));
     const paid = results.filter((r) => r.status === 201).length, retries = results.filter((r) => r.status === 200).length;
@@ -934,11 +967,15 @@ async function loadKeys() {
 // server can only make a key its owner actually asked for.
 $("newkey").addEventListener("submit", async (e) => {
   e.preventDefault();
+  $("newkey-err").textContent = "";
   const name = $("agent-name").value.trim(), limit = Number($("agent-limit").value);
-  const nonce = keys.b64url(crypto.getRandomValues(new Uint8Array(16)));
-  const signature = await keys.sign(wallet.privateKey, keys.messages.grant(wallet.accountId, name, limit, nonce));
-  const { status, json } = await api("POST", "/api/agent_keys", { name, daily_limit: limit, nonce, signature });
-  if (status !== 201) return;
+  const { status, json } = await busy($("newkey"), async () => {
+    const nonce = keys.b64url(crypto.getRandomValues(new Uint8Array(16)));
+    const signature = await keys.sign(wallet.privateKey, keys.messages.grant(wallet.accountId, name, limit, nonce));
+    return api("POST", "/api/agent_keys", { name, daily_limit: limit, nonce, signature });
+  });
+  if (status !== 201) return ($("newkey-err").textContent = "Couldn't create the key. Check the name and limit and try again.");
+  $("newkey").reset();
   $("mcp-cmd").textContent = `claude mcp add --transport http sats-ledger ${location.origin}/mcp \\\n  --header "Authorization: Bearer ${json.token}"`;
   $("made").hidden = false;
   loadKeys();
