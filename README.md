@@ -409,7 +409,7 @@ daily limit they signed.** Admin keys and wallet sessions are refused (403).
 | `my_account` | Your account, tag, balance and what is left of today's limit |
 | `my_payments` | Payments into and out of your account |
 | `list_friends` | You and your friends, the only people you can pay (only your balance) |
-| `add_friend` | Add a friend by their tag |
+| `add_friend` | Ask someone by their tag; they accept in their wallet |
 | `invite_friend` | A sign-up link to give someone new; whoever signs up with it becomes a friend |
 | `get_price` | The BTC/USD price |
 | `send` | Send sats from your account; `idempotency_key` required |
