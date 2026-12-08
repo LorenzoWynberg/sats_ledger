@@ -179,7 +179,9 @@ defmodule SatsLedgerWeb.LedgerLive do
     <main class="wrap">
       <header class="top">
         <p class="brand">sats ledger <small>live</small></p>
-        <a href="/#/admin">Back to the wallet</a>
+        <%!-- The ledger opens in its own tab, so the wallet tab stays unlocked;
+             this link is for someone who came here directly. --%>
+        <a href="/#/admin">Open the wallet</a>
       </header>
 
       <p :if={@state == :connecting} class="notice empty">Connecting…</p>
