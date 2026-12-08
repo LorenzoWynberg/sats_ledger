@@ -24,6 +24,8 @@ defmodule SatsLedger.Repo.Migrations.CreateAccounts do
       # must be signed by the matching private key, which never leaves their
       # device. NULL until they make their words.
       add :public_key, :binary
+      # Ask for the PIN or passkey before each payment from the wallet.
+      add :confirm_payments, :boolean, null: false, default: false
 
       timestamps(type: :utc_datetime)
     end

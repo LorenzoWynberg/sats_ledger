@@ -35,12 +35,12 @@ defmodule SatsLedger.Ledger do
     end
   end
 
-  @doc "Renames an account. Its tag stays the same."
-  @spec rename_account(integer(), map()) ::
+  @doc "Changes an account's name or settings. Its tag stays the same."
+  @spec update_profile(integer(), map()) ::
           {:ok, Account.t()} | {:error, :not_found | Ecto.Changeset.t()}
-  def rename_account(account_id, attrs) do
+  def update_profile(account_id, attrs) do
     with {:ok, account} <- get_account(account_id) do
-      account |> Account.rename_changeset(attrs) |> Repo.update()
+      account |> Account.profile_changeset(attrs) |> Repo.update()
     end
   end
 

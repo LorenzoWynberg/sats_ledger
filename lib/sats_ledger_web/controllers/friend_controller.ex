@@ -22,14 +22,26 @@ defmodule SatsLedgerWeb.FriendController do
       json(
         conn,
         AccountJSON.show(%{account: account, balance: Ledger.balance(id)})
-        |> Map.merge(%{admin: admin?, email: account.email, public_key: public_key})
+        |> Map.merge(%{
+          admin: admin?,
+          email: account.email,
+          public_key: public_key,
+          confirm_payments: account.confirm_payments
+        })
       )
     end
   end
 
-  def rename(conn, params) do
+  # Body: `name` and/or `confirm_payments`. Only the person, from their
+  # wallet, may change how payments are confirmed; an agent may only rename.
+  def update(conn, params) do
+    fields =
+      if match?({:session, _}, conn.assigns.principal),
+        do: ["name", "confirm_payments"],
+        else: ["name"]
+
     with {:ok, id} <- own_account(conn),
-         {:ok, account} <- Ledger.rename_account(id, Map.take(params, ["name"])) do
+         {:ok, account} <- Ledger.update_profile(id, Map.take(params, fields)) do
       json(conn, AccountJSON.show(%{account: account, balance: Ledger.balance(id)}))
     end
   end
