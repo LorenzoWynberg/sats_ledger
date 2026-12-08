@@ -37,7 +37,7 @@ defmodule SatsLedgerWeb.Layouts do
           }
           * { box-sizing: border-box; }
           body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--font); }
-          .wrap { max-width: 760px; margin: 0 auto; padding: 24px 20px 64px; }
+          .wrap { max-width: 900px; margin: 0 auto; padding: 24px 20px 64px; }
           .top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
           .brand { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
           .brand small { font-weight: 500; color: var(--muted); font-size: 15px; margin-left: 8px; }
@@ -49,7 +49,7 @@ defmodule SatsLedgerWeb.Layouts do
           .ok { color: var(--in); font-weight: 600; }
           .broken { color: var(--out); font-weight: 700; }
           .live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--in); margin-right: 6px; }
-          .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+          .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
           @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
           .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
           h2 { font-size: 18px; margin: 0 0 10px; }
@@ -64,6 +64,22 @@ defmodule SatsLedgerWeb.Layouts do
           @keyframes flash { from { background: #fdebc8; } to { background: transparent; } }
           @media (prefers-reduced-motion: reduce) { .flash { animation: none; } }
           .notice { margin-top: 48px; }
+          .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+          .card-head a { font-size: 14px; }
+          .filters { display: flex; gap: 8px; margin: 0 0 10px; }
+          .filters input, .filters select {
+            flex: 1; min-width: 0; font: inherit; font-size: 15px; color: var(--ink);
+            background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px;
+          }
+          .filters :focus-visible, .row-link:focus-visible { outline: 3px solid var(--sat); outline-offset: 1px; }
+          li:has(.row-link) { padding: 0; }
+          .row-link {
+            display: flex; justify-content: space-between; gap: 12px; width: 100%;
+            padding: 8px 8px; margin: 0 -8px; box-sizing: content-box;
+            color: inherit; font-weight: inherit; text-decoration: none; border-radius: 8px;
+          }
+          .row-link:hover { background: var(--paper); }
+          li.selected .row-link { background: #f8ecd6; }
         </style>
         <script defer src="/vendor/phoenix.min.js"></script>
         <script defer src="/vendor/phoenix_live_view.min.js"></script>

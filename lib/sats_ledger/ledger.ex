@@ -119,7 +119,8 @@ defmodule SatsLedger.Ledger do
 
   @doc """
   Transfers, newest first. `opts` takes `:account_id` (only transfers into or
-  out of that account) and `:limit` (no limit when omitted).
+  out of that account), `:type` (`:deposit` or `:payment`) and `:limit` (no
+  limit when omitted).
   """
   @spec list_transfers(keyword()) :: [Transfer.t()]
   def list_transfers(opts \\ []) do
@@ -129,6 +130,17 @@ defmodule SatsLedger.Ledger do
       case Keyword.get(opts, :account_id) do
         nil -> query
         id -> where(query, [t], t.from_account_id == ^id or t.to_account_id == ^id)
+      end
+
+    # A deposit is a transfer out of the external account; anything else is
+    # a payment between people.
+    external_ids = from a in Account, where: a.kind == "external", select: a.id
+
+    query =
+      case Keyword.get(opts, :type) do
+        nil -> query
+        :deposit -> where(query, [t], t.from_account_id in subquery(external_ids))
+        :payment -> where(query, [t], t.from_account_id not in subquery(external_ids))
       end
 
     query =

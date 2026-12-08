@@ -39,4 +39,55 @@ defmodule SatsLedgerWeb.LedgerLiveTest do
     assert html =~ "All entries sum to zero"
     assert has_element?(view, "#account-#{ana.id}.flash")
   end
+
+  describe "filters" do
+    setup %{conn: conn} do
+      external = external_account_fixture()
+      admin = account_fixture() |> Ecto.Changeset.change(admin: true) |> SatsLedger.Repo.update!()
+      ana = account_fixture(%{name: "Ana"})
+      bob = account_fixture(%{name: "Bob"})
+      make_friends([ana, bob])
+      fund(external, ana, 1_000)
+      {:ok, _} = transfer(%{from_id: ana.id, to_id: bob.id, amount: 300}, unique_key())
+
+      {:ok, view, _html} = open(conn, token(admin))
+      %{view: view, ana: ana, bob: bob}
+    end
+
+    test "by kind, and the choice goes in the URL", %{view: view} do
+      view |> form("#transfer-filters", %{type: "payment"}) |> render_change()
+      assert_patch(view, ~p"/ledger?type=payment")
+      assert has_element?(view, "#transfers li", "300")
+      refute has_element?(view, "#transfers li", "1,000")
+
+      view |> form("#transfer-filters", %{type: "deposit"}) |> render_change()
+      assert has_element?(view, "#transfers li", "1,000")
+      refute has_element?(view, "#transfers li", "300")
+    end
+
+    test "by account, from a balance row; a second click clears it", %{view: view, bob: bob} do
+      view |> element("#account-#{bob.id} a") |> render_click()
+      assert_patch(view, ~p"/ledger?account=#{bob.id}")
+      assert has_element?(view, "#account-#{bob.id}.selected")
+      refute has_element?(view, "#transfers li", "1,000")
+
+      view |> element("#account-#{bob.id} a") |> render_click()
+      assert_patch(view, ~p"/ledger")
+    end
+
+    test "searching balances by name or tag", %{view: view, ana: ana, bob: bob} do
+      view |> form("#balance-filters", %{q: "an"}) |> render_change()
+      assert has_element?(view, "#account-#{ana.id}")
+      refute has_element?(view, "#account-#{bob.id}")
+
+      view |> form("#balance-filters", %{q: "zzz"}) |> render_change()
+      assert render(view) =~ "No one matches."
+    end
+
+    test "a new transfer that doesn't match is left out", %{view: view, ana: ana, bob: bob} do
+      view |> form("#transfer-filters", %{type: "deposit"}) |> render_change()
+      {:ok, _} = transfer(%{from_id: bob.id, to_id: ana.id, amount: 77}, unique_key())
+      refute has_element?(view, "#transfers li", "77")
+    end
+  end
 end
