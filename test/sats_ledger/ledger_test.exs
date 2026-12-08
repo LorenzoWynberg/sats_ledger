@@ -10,6 +10,7 @@ defmodule SatsLedger.LedgerTest do
     external = external_account_fixture()
     alice = account_fixture(%{name: "alice"})
     bob = account_fixture(%{name: "bob"})
+    make_friends([alice, bob])
     fund(external, alice, 1_000)
 
     %{external: external, alice: alice, bob: bob}
@@ -22,7 +23,7 @@ defmodule SatsLedger.LedgerTest do
   describe "transfer/2" do
     test "moves sats with one debit and one credit entry", %{alice: alice, bob: bob} do
       assert {:ok, %Transfer{replayed: false} = transfer} =
-               Ledger.transfer(%{from_id: alice.id, to_id: bob.id, amount: 300}, "k1")
+               transfer(%{from_id: alice.id, to_id: bob.id, amount: 300}, "k1")
 
       assert Ledger.balance(alice.id) == 700
       assert Ledger.balance(bob.id) == 300
@@ -38,11 +39,11 @@ defmodule SatsLedger.LedgerTest do
       bob: bob
     } do
       attrs = %{from_id: alice.id, to_id: bob.id, amount: 1_000}
-      assert {:ok, first} = Ledger.transfer(attrs, "retry-me")
+      assert {:ok, first} = transfer(attrs, "retry-me")
       entry_count = Repo.aggregate(Entry, :count)
 
       # Alice has nothing left, so a replay must not reach the funds check.
-      assert {:ok, %Transfer{replayed: true} = again} = Ledger.transfer(attrs, "retry-me")
+      assert {:ok, %Transfer{replayed: true} = again} = transfer(attrs, "retry-me")
       assert again.id == first.id
       assert Repo.aggregate(Entry, :count) == entry_count
       assert Ledger.balance(alice.id) == 0
@@ -74,7 +75,7 @@ defmodule SatsLedger.LedgerTest do
       before = row_counts()
 
       assert {:error, :insufficient_funds} =
-               Ledger.transfer(%{from_id: alice.id, to_id: bob.id, amount: 1_001}, "k1")
+               transfer(%{from_id: alice.id, to_id: bob.id, amount: 1_001}, "k1")
 
       assert Ledger.balance(alice.id) == 1_000
       refute Repo.get_by(Transfer, idempotency_key: "k1")
@@ -85,7 +86,7 @@ defmodule SatsLedger.LedgerTest do
       before = row_counts()
 
       assert {:error, :same_account} =
-               Ledger.transfer(%{from_id: alice.id, to_id: alice.id, amount: 1}, "k1")
+               transfer(%{from_id: alice.id, to_id: alice.id, amount: 1}, "k1")
 
       assert row_counts() == before
     end
@@ -94,16 +95,16 @@ defmodule SatsLedger.LedgerTest do
       before = row_counts()
 
       assert {:error, :not_found} =
-               Ledger.transfer(%{from_id: alice.id, to_id: -1, amount: 1}, "k1")
+               transfer(%{from_id: alice.id, to_id: -1, amount: 1}, "k1")
 
       assert {:error, :not_found} =
-               Ledger.transfer(%{from_id: -1, to_id: alice.id, amount: 1}, "k2")
+               transfer(%{from_id: -1, to_id: alice.id, amount: 1}, "k2")
 
       assert row_counts() == before
     end
 
     test "the external account can go negative", %{external: external, bob: bob} do
-      assert {:ok, _} = Ledger.transfer(%{from_id: external.id, to_id: bob.id, amount: 50}, "k1")
+      assert {:ok, _} = transfer(%{from_id: external.id, to_id: bob.id, amount: 50}, "k1")
       assert Ledger.balance(external.id) == -1_050
       assert Repo.one(from e in Entry, select: sum(e.amount)) == Decimal.new(0)
     end
@@ -111,10 +112,10 @@ defmodule SatsLedger.LedgerTest do
 
   # Pays `first` under one key, then sends `second` under the same key.
   defp assert_conflict(first, second) do
-    assert {:ok, _} = Ledger.transfer(first, "reused")
+    assert {:ok, _} = transfer(first, "reused")
     before = row_counts()
 
-    assert {:error, :idempotency_conflict} = Ledger.transfer(second, "reused")
+    assert {:error, :idempotency_conflict} = transfer(second, "reused")
     assert row_counts() == before
     assert Ledger.balance(first.from_id) == 1_000 - first.amount
   end
@@ -134,7 +135,7 @@ defmodule SatsLedger.LedgerTest do
         before = row_counts()
 
         assert {:error, %Ecto.Changeset{} = changeset} =
-                 Ledger.transfer(
+                 transfer(
                    %{from_id: alice.id, to_id: bob.id, amount: unquote(amount)},
                    "bad"
                  )
@@ -153,7 +154,7 @@ defmodule SatsLedger.LedgerTest do
       {entries, transfers} = row_counts()
 
       assert {:ok, %Transfer{amount: 100}} =
-               Ledger.transfer(%{from_id: alice.id, to_id: bob.id, amount: "100"}, "k1")
+               transfer(%{from_id: alice.id, to_id: bob.id, amount: "100"}, "k1")
 
       assert row_counts() == {entries + 2, transfers + 1}
 

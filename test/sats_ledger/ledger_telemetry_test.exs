@@ -14,6 +14,7 @@ defmodule SatsLedger.LedgerTelemetryTest do
     external = external_account_fixture()
     alice = account_fixture(%{name: "alice"})
     bob = account_fixture(%{name: "bob"})
+    make_friends([alice, bob])
     fund(external, alice, 1_000)
 
     # Attached only now, after the funding transfer above, so the events the
@@ -37,7 +38,7 @@ defmodule SatsLedger.LedgerTelemetryTest do
   end
 
   test "a successful transfer emits start and stop with result :ok", %{alice: a, bob: b} do
-    assert {:ok, _} = Ledger.transfer(%{from_id: a.id, to_id: b.id, amount: 100}, "t1")
+    assert {:ok, _} = transfer(%{from_id: a.id, to_id: b.id, amount: 100}, "t1")
 
     assert_receive {:telemetry, @start, _, %{amount: 100}}
     assert_receive {:telemetry, @stop, %{duration: duration}, %{result: :ok, replayed: false}}
@@ -46,8 +47,8 @@ defmodule SatsLedger.LedgerTelemetryTest do
 
   test "a replayed transfer reports replayed: true", %{alice: a, bob: b} do
     attrs = %{from_id: a.id, to_id: b.id, amount: 100}
-    {:ok, _} = Ledger.transfer(attrs, "t2")
-    {:ok, _} = Ledger.transfer(attrs, "t2")
+    {:ok, _} = transfer(attrs, "t2")
+    {:ok, _} = transfer(attrs, "t2")
 
     assert_receive {:telemetry, @stop, _, %{result: :ok, replayed: false}}
     assert_receive {:telemetry, @stop, _, %{result: :ok, replayed: true}}
@@ -55,7 +56,7 @@ defmodule SatsLedger.LedgerTelemetryTest do
 
   test "insufficient funds reports its error atom", %{alice: a, bob: b} do
     assert {:error, :insufficient_funds} =
-             Ledger.transfer(%{from_id: a.id, to_id: b.id, amount: 5_000}, "t3")
+             transfer(%{from_id: a.id, to_id: b.id, amount: 5_000}, "t3")
 
     assert_receive {:telemetry, @start, _, %{amount: 5_000}}
     assert_receive {:telemetry, @stop, _, %{result: :insufficient_funds}}
@@ -63,7 +64,7 @@ defmodule SatsLedger.LedgerTelemetryTest do
 
   test "a changeset failure reports :invalid", %{alice: a, bob: b} do
     assert {:error, %Ecto.Changeset{}} =
-             Ledger.transfer(%{from_id: a.id, to_id: b.id, amount: -1}, "t4")
+             transfer(%{from_id: a.id, to_id: b.id, amount: -1}, "t4")
 
     assert_receive {:telemetry, @start, _, %{amount: -1}}
     assert_receive {:telemetry, @stop, _, %{result: :invalid}}

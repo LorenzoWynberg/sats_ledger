@@ -10,7 +10,8 @@ defmodule SatsLedger.Ledger do
   import Ecto.Query
 
   alias Ecto.Multi
-  alias SatsLedger.Repo
+  alias SatsLedger.{Friends, Repo, Signing}
+  alias SatsLedger.Auth.ApiKey
   alias SatsLedger.Ledger.{Account, Entry, Transfer}
 
   # Ids are Postgres bigints; a larger integer cannot even be sent in a query.
@@ -21,11 +22,26 @@ defmodule SatsLedger.Ledger do
   Creates a user account. See `Account.changeset/2` for why `kind` cannot be
   chosen here.
   """
-  @spec create_account(map()) :: {:ok, Account.t()} | {:error, Ecto.Changeset.t()}
-  def create_account(attrs) do
-    %Account{}
-    |> Account.changeset(attrs)
-    |> Repo.insert()
+  @spec create_account(map(), (Account.t(), map() -> Ecto.Changeset.t())) ::
+          {:ok, Account.t()} | {:error, Ecto.Changeset.t()}
+  def create_account(attrs, changeset \\ &Account.changeset/2, tries \\ 5) do
+    case %Account{} |> changeset.(attrs) |> Repo.insert() do
+      # The random part of the tag was taken: draw again.
+      {:error, %Ecto.Changeset{errors: [tag: _]}} when tries > 1 ->
+        create_account(attrs, changeset, tries - 1)
+
+      result ->
+        result
+    end
+  end
+
+  @doc "Renames an account. Its tag stays the same."
+  @spec rename_account(integer(), map()) ::
+          {:ok, Account.t()} | {:error, :not_found | Ecto.Changeset.t()}
+  def rename_account(account_id, attrs) do
+    with {:ok, account} <- get_account(account_id) do
+      account |> Account.rename_changeset(attrs) |> Repo.update()
+    end
   end
 
   @doc """
@@ -40,6 +56,36 @@ defmodule SatsLedger.Ledger do
     else
       _ -> {:error, :not_found}
     end
+  end
+
+  @doc """
+  Every account with its balance, oldest first, as `{account, balance}` pairs;
+  or only the accounts in `ids`.
+
+  One query: a LEFT JOIN keeps accounts that have no entries yet (their SUM is
+  NULL, which coalesce turns into 0), and GROUP BY sums each account's entries.
+  """
+  @spec list_accounts(:all | [integer()]) :: [{Account.t(), integer()}]
+  def list_accounts(ids \\ :all) do
+    query = if ids == :all, do: Account, else: from(a in Account, where: a.id in ^ids)
+
+    Repo.all(
+      from a in query,
+        left_join: e in Entry,
+        on: e.account_id == a.id,
+        group_by: a.id,
+        order_by: a.id,
+        select: {a, type(coalesce(sum(e.amount), 0), :integer)}
+    )
+  end
+
+  @doc """
+  The sum of every entry in the ledger. Each transfer writes one entry out
+  and one equal entry in, so this is always 0; anything else is a bug.
+  """
+  @spec entries_total() :: integer()
+  def entries_total do
+    Repo.one(from e in Entry, select: type(coalesce(sum(e.amount), 0), :integer))
   end
 
   @doc """
@@ -72,23 +118,73 @@ defmodule SatsLedger.Ledger do
   end
 
   @doc """
+  Transfers, newest first. `opts` takes `:account_id` (only transfers into or
+  out of that account), `:type` (`:deposit` or `:payment`) and `:limit` (no
+  limit when omitted).
+  """
+  @spec list_transfers(keyword()) :: [Transfer.t()]
+  def list_transfers(opts \\ []) do
+    query = from t in Transfer, order_by: [desc: t.inserted_at, desc: t.id]
+
+    query =
+      case Keyword.get(opts, :account_id) do
+        nil -> query
+        id -> where(query, [t], t.from_account_id == ^id or t.to_account_id == ^id)
+      end
+
+    # A deposit is a transfer out of the external account; anything else is
+    # a payment between people.
+    external_ids = from a in Account, where: a.kind == "external", select: a.id
+
+    query =
+      case Keyword.get(opts, :type) do
+        nil -> query
+        :deposit -> where(query, [t], t.from_account_id in subquery(external_ids))
+        :payment -> where(query, [t], t.from_account_id not in subquery(external_ids))
+      end
+
+    query =
+      case Keyword.get(opts, :limit) do
+        nil -> query
+        limit -> limit(query, ^limit)
+      end
+
+    Repo.all(query)
+  end
+
+  @doc """
   Moves `amount` sats from `from_id` to `to_id`, at most once per
-  `idempotency_key`.
+  `idempotency_key`, if `authorization` allows it.
+
+  There is no way to move sats without one of these, and each is checked
+  inside the transaction, under the same lock as the funds check:
+
+    * `:deposit`: sats entering from the external account (an admin's call).
+    * `{:signature, signature}`: the sender's own signature of this payment
+      (`Signing.payment_message/4`), made in their wallet. Only the sender
+      can make it, so the server cannot send from an account by itself.
+    * `{:agent, api_key}`: an agent key the sender granted, for its own
+      account, within the daily limit the sender signed.
 
   Calling it again with a key that has already been used writes nothing.
   If the request is the same one (same sender, receiver and amount) it
   returns the transfer stored under that key, with `replayed: true`; if it
   differs it returns `{:error, :idempotency_conflict}`.
   """
-  @spec transfer(%{from_id: term(), to_id: term(), amount: term()}, String.t()) ::
+  @type authorization :: :deposit | {:signature, binary()} | {:agent, ApiKey.t()}
+
+  @spec transfer(%{from_id: term(), to_id: term(), amount: term()}, String.t(), authorization()) ::
           {:ok, Transfer.t()}
           | {:error,
              :not_found
              | :insufficient_funds
              | :same_account
              | :idempotency_conflict
+             | :forbidden
+             | :invalid_signature
+             | :daily_limit_exceeded
              | Ecto.Changeset.t()}
-  def transfer(attrs, idempotency_key) do
+  def transfer(attrs, idempotency_key, authorization) do
     # :telemetry.span/3 runs the function and emits events around it:
     #   [:sats_ledger, :transfer, :start]     before, with the start metadata
     #   [:sats_ledger, :transfer, :stop]      after, with `duration` and the
@@ -97,10 +193,28 @@ defmodule SatsLedger.Ledger do
     # The function returns `{result, stop_metadata}`; `result` is passed back
     # to our caller unchanged.
     :telemetry.span([:sats_ledger, :transfer], %{amount: attrs[:amount]}, fn ->
-      result = do_transfer(attrs, idempotency_key)
+      result = attrs |> do_transfer(idempotency_key, authorization) |> announce()
       {result, stop_metadata(result)}
     end)
   end
+
+  @topic "ledger"
+
+  @doc """
+  Subscribes the calling process to new transfers: it receives
+  `{:transfer, transfer}` after each one commits. Replays are not announced,
+  since they move nothing.
+  """
+  def subscribe, do: Phoenix.PubSub.subscribe(SatsLedger.PubSub, @topic)
+
+  # Runs after the transaction has committed, so a subscriber that reads the
+  # database at once already sees the new rows.
+  defp announce({:ok, %Transfer{replayed: false} = transfer} = result) do
+    Phoenix.PubSub.broadcast(SatsLedger.PubSub, @topic, {:transfer, transfer})
+    result
+  end
+
+  defp announce(result), do: result
 
   # Metadata for the :stop event. Every outcome maps to an atom (a changeset
   # becomes :invalid) so a metric tagged by `result` has few distinct values.
@@ -110,9 +224,16 @@ defmodule SatsLedger.Ledger do
   defp stop_metadata({:error, %Ecto.Changeset{}}), do: %{result: :invalid}
   defp stop_metadata({:error, reason}) when is_atom(reason), do: %{result: reason}
 
-  defp do_transfer(attrs, idempotency_key) do
+  defp do_transfer(attrs, idempotency_key, authorization) do
+    # An agent's payments are tagged with its key, which its daily limit sums.
+    api_key_id =
+      case authorization do
+        {:agent, %ApiKey{id: id}} -> id
+        _ -> nil
+      end
+
     changeset =
-      Transfer.changeset(%Transfer{idempotency_key: idempotency_key}, %{
+      Transfer.changeset(%Transfer{idempotency_key: idempotency_key, api_key_id: api_key_id}, %{
         from_account_id: attrs[:from_id],
         to_account_id: attrs[:to_id],
         amount: attrs[:amount]
@@ -121,7 +242,7 @@ defmodule SatsLedger.Ledger do
     with {:ok, transfer} <- Ecto.Changeset.apply_action(changeset, :insert),
          :ok <- check_different_accounts(transfer) do
       changeset
-      |> transfer_multi(transfer)
+      |> transfer_multi(transfer, authorization)
       |> Repo.transact()
       |> handle_result(transfer)
     end
@@ -134,12 +255,18 @@ defmodule SatsLedger.Ledger do
 
   # The whole transfer is one database transaction: if any step returns an
   # error, everything before it is rolled back and nothing is written.
-  defp transfer_multi(changeset, transfer) do
+  defp transfer_multi(changeset, transfer, authorization) do
     %Transfer{from_account_id: from_id, to_account_id: to_id, amount: amount} = transfer
 
     Multi.new()
     |> Multi.run(:accounts, fn repo, _ -> lock_accounts(repo, from_id, to_id) end)
     |> Multi.run(:replay, fn repo, _ -> check_replay(repo, transfer.idempotency_key) end)
+    |> Multi.run(:authorize, fn repo, %{accounts: accounts} ->
+      authorize(repo, Map.fetch!(accounts, from_id), transfer, authorization)
+    end)
+    |> Multi.run(:friends, fn repo, %{authorize: how} ->
+      check_friends(repo, how, from_id, to_id)
+    end)
     |> Multi.run(:funds, fn repo, %{accounts: accounts} ->
       check_funds(repo, Map.fetch!(accounts, from_id), amount)
     end)
@@ -190,6 +317,52 @@ defmodule SatsLedger.Ledger do
       nil -> {:ok, nil}
       existing -> {:error, {:replayed, existing}}
     end
+  end
+
+  # Runs after the replay check, so a retry of a payment already made is
+  # answered as a replay and never counted twice against an agent's limit.
+  defp authorize(_repo, %Account{kind: "external"}, _transfer, :deposit), do: {:ok, :deposit}
+
+  defp authorize(
+         _repo,
+         %Account{kind: "user", public_key: public_key},
+         transfer,
+         {:signature, sig}
+       ) do
+    message =
+      Signing.payment_message(
+        transfer.from_account_id,
+        transfer.to_account_id,
+        transfer.amount,
+        transfer.idempotency_key
+      )
+
+    if Signing.valid?(message, sig, public_key),
+      do: {:ok, :signature},
+      else: {:error, :invalid_signature}
+  end
+
+  # The sum runs under the sender's row lock, so two payments by the same
+  # agent cannot both fit under the limit by checking at the same moment.
+  defp authorize(repo, %Account{id: id}, transfer, {:agent, %ApiKey{account_id: id} = key}) do
+    spent = repo.one(spent_today_query(key.id))
+
+    if spent + transfer.amount <= key.daily_limit,
+      do: {:ok, :agent},
+      else: {:error, :daily_limit_exceeded}
+  end
+
+  defp authorize(_repo, _from, _transfer, {:signature, _sig}), do: {:error, :invalid_signature}
+  defp authorize(_repo, _from, _transfer, _authorization), do: {:error, :forbidden}
+
+  # A person, or their agent, pays only their friends. A deposit (from the
+  # external account, by an admin) can go to anyone.
+  defp check_friends(_repo, :deposit, _from_id, _to_id), do: {:ok, :deposit}
+
+  defp check_friends(repo, _how, from_id, to_id) do
+    if repo.exists?(Friends.friendship_query(from_id, to_id)),
+      do: {:ok, :friends},
+      else: {:error, :not_a_friend}
   end
 
   # The external account is the outside world and may go negative; a user
@@ -252,6 +425,18 @@ defmodule SatsLedger.Ledger do
     Enum.any?(changeset.errors, fn {field, {_msg, opts}} ->
       field == :idempotency_key and opts[:constraint] == :unique
     end)
+  end
+
+  @doc "Sats an agent key has sent since midnight UTC, which its daily limit counts."
+  @spec spent_today(integer()) :: integer()
+  def spent_today(api_key_id), do: Repo.one(spent_today_query(api_key_id))
+
+  defp spent_today_query(api_key_id) do
+    today = DateTime.new!(Date.utc_today(), ~T[00:00:00], "Etc/UTC")
+
+    from t in Transfer,
+      where: t.api_key_id == ^api_key_id and t.inserted_at >= ^today,
+      select: type(coalesce(sum(t.amount), 0), :integer)
   end
 
   defp balance_query(account_id) do

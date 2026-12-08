@@ -3,19 +3,41 @@ defmodule SatsLedgerWeb.AccountControllerTest do
 
   import SatsLedger.LedgerFixtures
 
-  describe "POST /api/accounts" do
-    test "creates a user account with a zero balance", %{conn: conn} do
-      conn = post(conn, ~p"/api/accounts", %{name: "alice", kind: "external"})
+  describe "GET /api/accounts" do
+    test "lists every account with its balance, including ones with no entries", %{conn: conn} do
+      external = external_account_fixture()
+      alice = account_fixture(%{name: "alice"})
+      bob = account_fixture(%{name: "bob"})
+      fund(external, alice, 500)
 
-      assert %{"id" => id, "name" => "alice", "kind" => "user", "balance" => 0} =
-               json_response(conn, 201)
+      assert %{"data" => data} = json_response(get(conn, ~p"/api/accounts"), 200)
 
-      assert is_integer(id)
-    end
-
-    test "returns 422 with field errors without a name", %{conn: conn} do
-      conn = post(conn, ~p"/api/accounts", %{})
-      assert %{"errors" => %{"name" => ["can't be blank"]}} = json_response(conn, 422)
+      assert data == [
+               %{
+                 "id" => external.id,
+                 "name" => "external",
+                 "tag" => nil,
+                 "kind" => "external",
+                 "balance" => -500,
+                 "set_up" => false
+               },
+               %{
+                 "id" => alice.id,
+                 "name" => "alice",
+                 "tag" => alice.tag,
+                 "kind" => "user",
+                 "balance" => 500,
+                 "set_up" => true
+               },
+               %{
+                 "id" => bob.id,
+                 "name" => "bob",
+                 "tag" => bob.tag,
+                 "kind" => "user",
+                 "balance" => 0,
+                 "set_up" => true
+               }
+             ]
     end
   end
 
@@ -29,8 +51,10 @@ defmodule SatsLedgerWeb.AccountControllerTest do
       assert json_response(conn, 200) == %{
                "id" => account.id,
                "name" => "alice",
+               "tag" => account.tag,
                "kind" => "user",
-               "balance" => 2_100_000_000_000_000
+               "balance" => 2_100_000_000_000_000,
+               "set_up" => true
              }
     end
 

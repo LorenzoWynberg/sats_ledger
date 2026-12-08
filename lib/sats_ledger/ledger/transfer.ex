@@ -31,12 +31,14 @@ defmodule SatsLedger.Ledger.Transfer do
     field :amount, :integer
     field :idempotency_key, :string
 
-    # Not stored: true when `Ledger.transfer/2` returned a transfer that already
+    # Not stored: true when `Ledger.transfer/3` returned a transfer that already
     # existed under the same idempotency key, so the API can answer 200, not 201.
     field :replayed, :boolean, virtual: true, default: false
 
     belongs_to :from_account, Account
     belongs_to :to_account, Account
+    # Set when an agent key sent the payment; its daily limit counts these.
+    belongs_to :api_key, SatsLedger.Auth.ApiKey
 
     timestamps(type: :utc_datetime, updated_at: false)
   end

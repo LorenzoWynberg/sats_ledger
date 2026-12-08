@@ -23,6 +23,7 @@ defmodule SatsLedger.LedgerConcurrencyTest do
     {external, users} =
       unboxed(fn ->
         users = for name <- ~w(alice bob carol dave), do: account_fixture(%{name: name})
+        make_friends(users)
         {external_account_fixture(), users}
       end)
 
@@ -132,8 +133,10 @@ defmodule SatsLedger.LedgerConcurrencyTest do
   # Runs fun on a connection of its own, outside the sandbox.
   defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
 
+  # Signed by the sender (or a deposit), the way a wallet would send it.
   defp transfer(from, to, amount, key) do
-    unboxed(fn -> Ledger.transfer(%{from_id: from.id, to_id: to.id, amount: amount}, key) end)
+    attrs = %{from_id: from.id, to_id: to.id, amount: amount}
+    unboxed(fn -> transfer(attrs, key) end)
   end
 
   defp delete_rows(account_ids) do

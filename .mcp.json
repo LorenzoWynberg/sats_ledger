@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "sats-ledger": {
+      "type": "http",
+      "url": "http://localhost:4000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SATS_LEDGER_KEY}"
+      }
+    }
+  }
+}

@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sats ledger wallet</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><circle cx=%2216%22 cy=%2216%22 r=%2216%22 fill=%22%23e8890c%22/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #edf0f3; --surface: #ffffff; --ink: #16213a; --muted: #5b6478; --line: #d5dae1;
+    --sat: #e8890c; --in: #187a52; --out: #b23a2a;
+    --radius-lg: 14px; --radius-sm: 8px;
+    --font: "Schibsted Grotesk", system-ui, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--font); }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--sat); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .wrap { max-width: 600px; margin: 0 auto; padding: 24px 20px 64px; }
+
+  .top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+  .brand small { font-weight: 500; color: var(--muted); font-size: 15px; letter-spacing: 0; margin-left: 8px; }
+  .nav { display: flex; gap: 18px; align-items: baseline; color: var(--muted); font-size: 15px; }
+  .nav strong { color: var(--ink); font-weight: 600; }
+  .linkish { color: var(--ink); font-weight: 600; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; padding: 0; cursor: pointer; }
+
+  /* Balance */
+  .balance { margin: 36px 0 32px; }
+  .balance .who { color: var(--muted); margin: 0 0 4px; font-size: 17px; }
+  .balance .amount { font-size: clamp(44px, 9vw, 76px); font-weight: 800; letter-spacing: -0.04em; line-height: 1; margin: 0; }
+  .balance .amount small { font-size: .4em; font-weight: 600; letter-spacing: -0.01em; color: var(--sat); margin-left: 6px; }
+  .balance .usd { color: var(--muted); font-size: 18px; margin-top: 8px; }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 20px; }
+  h3 { font-size: 20px; letter-spacing: -0.01em; margin: 0 0 14px; font-weight: 700; }
+
+  .field { display: grid; gap: 6px; margin-bottom: 14px; }
+  .field > span, .label { font-weight: 600; font-size: 15px; }
+  input, select { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 9px 11px; width: 100%; min-width: 0; }
+  input:hover, select:hover { border-color: #b7bfcb; }
+  .amount-in { position: relative; }
+  .amount-in input { font-size: 24px; font-weight: 700; padding-right: 56px; }
+  .amount-in em { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--muted); }
+  .hint { color: var(--muted); font-size: 14px; margin: 0; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chips button { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 4px 12px; font-size: 14px; cursor: pointer; }
+  .btn { border: 0; border-radius: var(--radius-sm); padding: 10px 16px; font-weight: 600; cursor: pointer; background: var(--ink); color: #fff; }
+  .btn:hover { background: #24325a; }
+  .btn.quiet { background: #e1e6ec; color: var(--ink); }
+  .btn.primary { width: 100%; padding: 13px; font-size: 17px; background: var(--sat); color: #1b1206; }
+  .btn.primary:hover { background: #d47c08; }
+  .btn:disabled { opacity: .55; cursor: progress; }
+  .result { margin-top: 14px; padding: 12px 14px; border-radius: var(--radius-sm); font-size: 15px; }
+  .result.good { background: #e3f3ec; color: #0f5138; }
+  .result.bad { background: #f8e7e4; color: #7c2418; }
+
+  .payments { list-style: none; margin: 0; padding: 0; }
+  .payments li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .payments li:first-child { border-top: 0; padding-top: 0; }
+  .payments .grow { flex: 1; min-width: 0; }
+  .payments .what { font-weight: 500; }
+  .payments .when { color: var(--muted); font-size: 14px; }
+  .payments .amt { font-weight: 700; white-space: nowrap; }
+  .amt.in { color: var(--in); } .amt.out { color: var(--out); }
+  .empty { color: var(--muted); }
+
+  pre { margin: 0; background: #16213a; color: #e8ecf3; border-radius: var(--radius-sm); padding: 14px 16px; overflow-x: auto; font: 13px/1.6 var(--mono); white-space: pre-wrap; word-break: break-all; }
+  .copyrow { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 12px; }
+
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  .bump { animation: bump .6s ease; }
+  @keyframes bump { 0% { color: var(--sat); } 100% { color: var(--ink); } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  /* Getting in: setup, unlock, words */
+  .gate { max-width: 560px; margin: 8vh auto 0; }
+  .gate h2 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.02em; }
+  .gate p { color: var(--muted); margin: 0 0 16px; }
+  .gate .err { color: var(--out); font-size: 15px; margin: 10px 0 0; min-height: 1.5em; }
+  .gate .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .words { list-style: none; counter-reset: w; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 0 16px; padding: 0; }
+  @media (max-width: 520px) { .words { grid-template-columns: repeat(2, 1fr); } }
+  .words li { counter-increment: w; background: var(--paper); border-radius: var(--radius-sm); padding: 8px 10px; font-weight: 600; }
+  .words li::before { content: counter(w); color: var(--muted); font-weight: 500; font-size: 13px; margin-right: 8px; }
+  .warn { background: #fdf1df; color: #6b4205; border-radius: var(--radius-sm); padding: 12px 14px; font-size: 15px; margin: 0 0 16px; }
+  .confirm { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  textarea { width: 100%; min-height: 96px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; font: 16px/1.5 var(--font); resize: vertical; }
+
+  .tests { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .test { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 14px; display: grid; gap: 8px; align-content: start; }
+  .test h4 { margin: 0; font-size: 17px; }
+  .test p { margin: 0; color: var(--muted); font-size: 15px; }
+  .test .out { font-size: 15px; }
+
+  .newkey { display: grid; grid-template-columns: 1fr 150px auto; gap: 10px; align-items: end; }
+  @media (max-width: 520px) { .newkey { grid-template-columns: 1fr; } }
+  .newkey .field { margin: 0; }
+  .ok-note { color: var(--in); font-size: 15px; margin: 6px 0 0; }
+  .ok-note:empty, .err:empty { display: none; }
+  .made { margin-top: 16px; }
+
+  /* The app: one view at a time, a tab bar at the bottom */
+  #app { padding-bottom: 88px; }
+  .view > h2 { font-size: 28px; letter-spacing: -0.02em; margin: 24px 0 12px; }
+  .view .card { margin-bottom: 16px; }
+  .view h3 { margin-top: 8px; }
+  .balance { margin: 32px 0 20px; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 32px; }
+  a.btn { display: block; text-align: center; text-decoration: none; }
+  .actions .btn { padding: 13px; font-size: 17px; }
+  .btn.wide { width: 100%; padding: 12px; }
+
+  .tabs { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--line);
+          display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; max-width: 600px; margin: 0 auto;
+          padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+  @media (min-width: 640px) { .tabs { bottom: 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: 0 6px 24px rgba(22, 33, 58, .12); } }
+  .tabs a { display: grid; justify-items: center; gap: 2px; padding: 6px 0; color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; border-radius: var(--radius-sm); }
+  .tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tabs a[aria-current="page"] { color: var(--ink); }
+  .tabs a[aria-current="page"] svg { stroke: var(--sat); stroke-width: 2.2; }
+  .tabs a { position: relative; }
+  .badge { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+           background: var(--out); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+  .waiting { color: var(--muted); font-size: 14px; }
+
+  /* People: a friend is a round initial and a name */
+  .avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; flex: none; }
+  .list { list-style: none; margin: 0 0 16px; padding: 0; }
+  .list li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .list li:first-child { border-top: 0; }
+  .list .grow { flex: 1; min-width: 0; }
+  .list .what { font-weight: 600; }
+  .list .when { color: var(--muted); font-size: 14px; }
+  .list .empty { color: var(--muted); display: block; }
+  .pick { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 8px; }
+  .pick button { display: grid; justify-items: center; gap: 6px; background: none; border: 2px solid transparent; border-radius: var(--radius-sm); padding: 8px 10px; cursor: pointer; min-width: 76px; font-size: 14px; font-weight: 600; }
+  .pick button[aria-checked="true"] { border-color: var(--sat); background: var(--surface); }
+  .pick .none { color: var(--muted); font-size: 15px; }
+  .pick .none a { color: var(--ink); font-weight: 600; }
+
+  .tagcard { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .tag { font: 600 20px var(--mono); margin: 2px 0; }
+  .tag.small { font-size: 15px; }
+  .inline { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; margin-bottom: 14px; }
+  .inline .field { margin: 0; }
+  .view .err { color: var(--out); font-size: 15px; margin: 0; }
+  .stat { color: var(--muted); margin: 0 0 16px; }
+  .stat strong { color: var(--ink); }
+  .list .bal { font-weight: 700; white-space: nowrap; }
+  .deposit { display: grid; grid-template-columns: 1fr 140px auto; gap: 10px; align-items: end; }
+  @media (max-width: 520px) { .deposit { grid-template-columns: 1fr; } }
+  .deposit .field { margin: 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1 class="brand">sats ledger <small>wallet</small></h1>
+    <nav class="nav">
+      <span id="price"></span>
+    </nav>
+  </header>
+
+  <!-- 0. Signing in, or signing up -->
+  <section class="gate card" id="gate-auth" hidden>
+    <p class="warn" id="auth-invite" hidden></p>
+    <form id="signin-form">
+      <h2>Sign in</h2>
+      <label class="field"><span>Email</span><input id="signin-email" type="email" autocomplete="username" required></label>
+      <label class="field"><span>Password</span><input id="signin-password" type="password" autocomplete="current-password" required></label>
+      <div class="row"><button class="btn">Sign in</button><button type="button" class="linkish" id="to-register">New here? Create an account</button></div>
+      <p class="err" id="signin-err" role="alert"></p>
+    </form>
+    <form id="register-form" hidden>
+      <h2>Create your account</h2>
+      <label class="field"><span>Your name</span><input id="reg-name" autocomplete="name" maxlength="255" required></label>
+      <label class="field"><span>Email</span><input id="reg-email" type="email" autocomplete="username" required></label>
+      <label class="field"><span>Password</span><input id="reg-password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p class="hint" style="margin:-6px 0 14px">At least 8 characters. Nothing is emailed: your email is just how you sign in.</p>
+      <div class="row"><button class="btn">Create account</button><button type="button" class="linkish" id="to-signin">I have an account</button></div>
+      <p class="err" id="register-err" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- 0b. A new password, from an admin's reset link -->
+  <section class="gate card" id="gate-reset" hidden>
+    <form id="reset-form">
+      <h2>Set a new password</h2>
+      <p>This changes only your password. Your sats still open with your 12 words or passkey.</p>
+      <label class="field"><span>New password</span><input id="reset-password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <div class="row"><button class="btn">Save and sign in</button></div>
+      <p class="err" id="reset-err" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- 1. Making the 12 words, after the first sign-in -->
+  <section class="gate card" id="gate-setup" hidden>
+    <div id="setup-show">
+      <h2>Your 12 words</h2>
+      <p>Your password signs you in. These words are the key that spends your sats: every payment is signed with it, in this browser. They were made here and are never sent anywhere; the server only learns a public key made from them.</p>
+      <ol class="words" id="words"></ol>
+      <p class="warn">Write them down or save them in a password manager, in order, and keep them somewhere safe. Anyone with them can spend your sats. If you lose them and every device you unlocked, nobody can get your sats back, not even an admin.</p>
+      <div class="row"><button class="btn" id="setup-wrote">I saved them</button><button type="button" class="btn quiet" id="copy-words">Copy words</button></div>
+    </div>
+    <form id="setup-confirm" hidden>
+      <h2>Check your words</h2>
+      <p>Type these three words from your list.</p>
+      <div class="confirm" id="confirm"></div>
+      <div class="row"><button class="btn">Create my wallet</button><button type="button" class="linkish" id="setup-back">Show the words again</button></div>
+      <p class="err" id="setup-err" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- 2. Keeping the wallet on this device -->
+  <section class="gate card" id="gate-remember" hidden>
+    <h2>Unlock this device with a passkey?</h2>
+    <p>Your words get sealed on this device with a passkey, so next time your fingerprint, face or PIN opens the wallet. The sealed words are useless without the passkey.</p>
+    <div class="row"><button class="btn" id="remember-yes">Use a passkey</button><button type="button" class="linkish" id="remember-no">Not now</button></div>
+    <p class="err" id="remember-err" role="alert"></p>
+  </section>
+
+  <!-- 3. Unlocking a device that has a passkey -->
+  <section class="gate card" id="gate-unlock" hidden>
+    <h2 id="unlock-title">Welcome back</h2>
+    <p>You're signed in. Unlock your wallet with the passkey on this device.</p>
+    <div class="row"><button class="btn" id="unlock">Unlock with passkey</button><button type="button" class="linkish" id="use-words">Use my 12 words instead</button></div>
+    <p class="err" id="unlock-err" role="alert"></p>
+    <p class="hint" style="margin-top:12px"><button type="button" class="linkish" id="forget" style="font-weight:500">Forget this device</button> · <button type="button" class="linkish signout" style="font-weight:500">Sign out</button></p>
+  </section>
+
+  <!-- 4. Opening the wallet with the 12 words (a new device, or recovery) -->
+  <section class="gate card" id="gate-words" hidden>
+    <h2>Unlock your wallet</h2>
+    <p>You're signed in. On this device, unlock your wallet with your 12 words, in order, separated by spaces.</p>
+    <form id="words-form">
+      <label for="words-in" class="sr-only">Your 12 words</label>
+      <textarea id="words-in" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn">Open wallet</button></div>
+      <p class="err" id="words-err" role="alert"></p>
+    </form>
+    <p class="hint"><button type="button" class="linkish signout" style="font-weight:500">Sign out</button></p>
+  </section>
+
+  <div id="app" hidden>
+    <!-- Home: what you have, and what happened -->
+    <section class="view" id="view-home" aria-labelledby="home-title">
+      <h2 class="sr-only" id="home-title">Home</h2>
+      <div class="balance" aria-live="polite">
+        <p class="who" id="who"></p>
+        <p class="amount" id="balance"></p>
+        <div class="usd" id="balance-usd"></div>
+      </div>
+      <div class="actions">
+        <a class="btn primary" href="#/pay">Send</a>
+        <a class="btn quiet" href="#/friends">Receive</a>
+      </div>
+      <h3>Activity</h3>
+      <ol class="payments" id="payments"></ol>
+    </section>
+
+    <!-- Pay: pick a friend, pick an amount -->
+    <section class="view" id="view-pay" aria-labelledby="pay-title" hidden>
+      <h2 id="pay-title">Send sats</h2>
+      <p class="hint" id="available" style="margin-bottom:16px"></p>
+      <div class="field">
+        <span class="label" id="to-label">To</span>
+        <div class="pick" id="pick" role="radiogroup" aria-labelledby="to-label"></div>
+        <input type="hidden" id="to">
+        <p class="hint" id="to-note"></p>
+      </div>
+      <div class="field">
+        <label class="label" for="amount">Amount</label>
+        <div class="amount-in"><input id="amount" type="number" inputmode="numeric" min="1" step="1" placeholder="0"><em>sats</em></div>
+        <p class="hint" id="amount-usd"></p>
+        <div class="chips" id="chips">
+          <button type="button" data-v="1000">1,000</button>
+          <button type="button" data-v="10000">10,000</button>
+          <button type="button" data-v="50000">50,000</button>
+        </div>
+      </div>
+      <button class="btn primary" id="send">Send</button>
+      <p class="hint" style="margin-top:8px">Signed in this browser with your key before it leaves.</p>
+      <div class="result" id="result" role="status" hidden></div>
+    </section>
+
+    <!-- Friends: who you can pay, and how people find you -->
+    <section class="view" id="view-friends" aria-labelledby="friends-title" hidden>
+      <h2 id="friends-title">Friends</h2>
+      <div class="card tagcard">
+        <div>
+          <span class="label">Your tag</span>
+          <div class="tag" id="my-tag"></div>
+          <p class="hint">Share it so friends can ask to add you. You choose who to accept.</p>
+        </div>
+        <button type="button" class="btn quiet" id="copy-tag">Copy</button>
+      </div>
+      <div id="requests-box" hidden>
+        <h3>Friend requests</h3>
+        <ul class="list" id="requests"></ul>
+      </div>
+      <ul class="list" id="friends"></ul>
+      <div class="card">
+        <form class="inline" id="add-friend">
+          <label class="field"><span>Ask a friend by their tag</span><input id="friend-tag" placeholder="ana#4821" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+          <button class="btn quiet">Ask</button>
+        </form>
+        <form class="inline" id="invite">
+          <div class="field"><span class="label">Invite someone new</span><span class="hint">A sign-up link. Whoever signs up with it becomes your friend.</span></div>
+          <button class="btn quiet">Make a link</button>
+        </form>
+        <p class="err" id="friend-err" role="alert"></p>
+        <p class="ok-note" id="friend-ok" role="status"></p>
+        <div class="made" id="invited" hidden>
+          <div class="copyrow">
+            <span class="label" id="invited-label"></span>
+            <button type="button" class="btn quiet" id="copy-invite">Copy</button>
+          </div>
+          <pre id="invite-url"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Me: profile, agents, and the lab -->
+    <section class="view" id="view-me" aria-labelledby="me-title" hidden>
+      <h2 id="me-title">Me</h2>
+      <div class="card">
+        <form class="inline" id="rename">
+          <label class="field"><span>Your name</span><input id="my-name" maxlength="255" required></label>
+          <button class="btn quiet">Save</button>
+        </form>
+        <p class="ok-note" id="rename-ok" role="status"></p>
+        <p class="hint">Your tag, <span class="tag small" id="my-tag-2"></span>, stays the same when you change your name.</p>
+      </div>
+
+      <div class="card" aria-labelledby="agent-title">
+        <h3 id="agent-title">AI agents</h3>
+        <p class="hint" style="margin-bottom:12px">Give an agent such as Claude its own key. It can check your balance, add and invite friends, and pay your friends for you, up to a daily limit you sign. Revoke it here at any time.</p>
+        <ul class="list" id="keys"></ul>
+        <form class="newkey" id="newkey">
+          <label class="field"><span>Agent name</span><input id="agent-name" value="Claude" maxlength="255" required></label>
+          <label class="field"><span>Daily limit (sats)</span><input id="agent-limit" type="number" min="1" step="1" value="10000" required></label>
+          <button class="btn">Create key</button>
+        </form>
+        <p class="err" id="newkey-err" role="alert"></p>
+        <div class="made" id="made" hidden>
+          <div class="copyrow">
+            <span class="label">Run this in a terminal to connect Claude Code. The key is shown once.</span>
+            <button type="button" class="btn quiet" id="copy-cmd">Copy</button>
+          </div>
+          <pre id="mcp-cmd"></pre>
+        </div>
+      </div>
+
+      <div class="card" aria-labelledby="break-title">
+        <h3 id="break-title">Try to break it</h3>
+        <p class="hint" style="margin-bottom:12px">Both tests send real, signed payments to the friend picked in Pay.</p>
+        <div class="tests">
+          <div class="test">
+            <h4>Overspend</h4>
+            <p>Ten payments of a quarter of your balance, all at the same moment. At most four can go through.</p>
+            <button class="btn quiet" data-test="rush">Send 10 at once</button>
+            <div class="out" id="out-rush"></div>
+          </div>
+          <div class="test">
+            <h4>Impatient app</h4>
+            <p>One sat, sent 20 times at once with the same reference, the way a flaky connection retries. It should be paid once.</p>
+            <button class="btn quiet" data-test="storm">Retry 20 times</button>
+            <div class="out" id="out-storm"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions" style="margin:0"><button type="button" class="btn quiet" id="lock">Lock</button><button type="button" class="btn quiet signout">Sign out</button></div>
+    </section>
+
+    <!-- Admin: only for an admin's wallet -->
+    <section class="view" id="view-admin" aria-labelledby="admin-title" hidden>
+      <h2 id="admin-title">Admin</h2>
+      <p class="stat" id="admin-total"></p>
+      <p class="hint" style="margin:-8px 0 16px"><a href="/ledger" target="_blank" rel="noopener" class="linkish">Watch the ledger live</a> in a new tab, so this one stays unlocked: every balance and payment the moment it happens.</p>
+      <div class="card">
+        <h3>Add sats</h3>
+        <p class="hint" style="margin-bottom:12px">Money coming in from outside. Signed by your wallet, like a payment.</p>
+        <form class="deposit" id="deposit">
+          <label class="field"><span>To</span><select id="dep-to"></select></label>
+          <label class="field"><span>Sats</span><input id="dep-amount" type="number" min="1" step="1" placeholder="100000" required></label>
+          <button class="btn">Add</button>
+        </form>
+      </div>
+      <div class="result" id="admin-result" role="status" hidden></div>
+      <div class="made card" id="admin-link-box" hidden>
+        <div class="copyrow">
+          <span class="label" id="admin-link-label"></span>
+          <button type="button" class="btn quiet" id="copy-admin-link">Copy</button>
+        </div>
+        <pre id="admin-link"></pre>
+      </div>
+      <h3>Everyone</h3>
+      <ul class="list" id="everyone"></ul>
+    </section>
+
+    <nav class="tabs" aria-label="Wallet">
+      <a href="#/home" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z"/></svg>Home</a>
+      <a href="#/pay" data-tab="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13M12 6l6 6-6 6"/></svg>Pay</a>
+      <a href="#/friends" data-tab="friends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .6 3.2 2.4 3.5 5.2"/></svg>Friends<span class="badge" id="requests-badge" hidden></span></a>
+      <a href="#/me" data-tab="me"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.2 4-6.5 8-6.5s7.2 2.3 8 6.5"/></svg>Me</a>
+      <a href="#/admin" data-tab="admin" id="admin-tab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/></svg>Admin</a>
+    </nav>
+  </div>
+</div>
+
+<script type="module">
+import * as keys from "/assets/keys.js";
+
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n).toLocaleString("en-US");
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// Where things are kept. The vault is the words sealed by a passkey (useless
+// without it). The unsealed key is never stored: it lives only in this page's
+// memory, so a reload or a closed tab locks the wallet again.
+const VAULT = "sats.vault";
+sessionStorage.removeItem("sats.tabWords");   // older versions kept the words here
+const SESSION = "sats.session";   // the sign-in token (12 hours); it reads, but cannot spend
+
+let wordlist = null;
+let wallet = null;      // { privateKey, publicKey, entropy, token, accountId, name } while unlocked
+let me = null;          // my account, as the API returns it
+let directory = [];
+let price = null;
+
+// ---- Screens -----------------------------------------------------------------
+const screens = ["gate-auth", "gate-reset", "gate-setup", "gate-remember", "gate-unlock", "gate-words", "app"];
+function show(id) {
+  for (const s of screens) $(s).hidden = s !== id;
+}
+
+// The app's tabs live in the URL (#/home, #/pay, ...), so Back works and a
+// reload stays where you were.
+const tabs = ["home", "pay", "friends", "me", "admin"];
+function showTab() {
+  let tab = tabs.find((t) => location.hash === `#/${t}`) || "home";
+  if (tab === "admin" && !wallet.admin) tab = "home";
+  if (tab === "admin") loadAdmin();
+  for (const t of tabs) $(`view-${t}`).hidden = t !== tab;
+  // Messages belong to what you just did; coming back to a tab starts clean.
+  $("result").hidden = true; $("admin-result").hidden = true; $("friend-err").textContent = "";
+  document.querySelectorAll(".tabs a").forEach((a) => {
+    if (a.dataset.tab === tab) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  scrollTo(0, 0);
+}
+window.addEventListener("hashchange", () => { if (wallet) showTab(); });
+
+// A steady color per person, from their id.
+const colors = ["#e8890c", "#187a52", "#3a5bb2", "#b23a2a", "#7a4bb0", "#0f7a8a", "#a3681a"];
+const avatar = (p) => `<span class="avatar" style="background:${colors[p.id % colors.length]}" aria-hidden="true">${esc((p.name.trim()[0] || "?").toUpperCase())}</span>`;
+const vault = () => JSON.parse(localStorage.getItem(VAULT) || "null");
+
+// ---- API ---------------------------------------------------------------------
+async function api(method, path, body, idempotencyKey) {
+  const headers = { authorization: `Bearer ${wallet.token}` };
+  if (body) headers["content-type"] = "application/json";
+  if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const json = await res.json().catch(() => null);
+  if (res.status === 401) signOut();   // the 12-hour session ran out
+  return { status: res.status, json };
+}
+
+// ---- Signing in ------------------------------------------------------------------
+// Two steps, like kuentas: the email and password sign in to the server
+// (reading, friends, your name), and the 12 words, kept on this device by a
+// passkey, unlock the key that signs payments.
+let profile = null;     // GET /api/me for the signed-in account
+
+const unjson = async (res) => ({ status: res.status, json: await res.json().catch(() => null) });
+const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(unjson);
+
+async function signedIn(token) {
+  localStorage.setItem(SESSION, token);
+  wallet = { token };
+  const { status, json } = await api("GET", "/api/me");
+  if (status !== 200) return;   // api() has already signed out on a 401
+  profile = json;
+  Object.assign(wallet, { accountId: json.id, name: json.name, admin: json.admin });
+  if (!location.hash.startsWith("#/")) history.replaceState(null, "", "/");
+  unlockStep();
+}
+
+// After signing in: make the words (the first time), or unlock them here.
+async function unlockStep() {
+  if (!profile.public_key) return startSetup();
+  const v = vault();
+  if (v && v.publicKey === profile.public_key) {
+    $("unlock-title").textContent = `Welcome back, ${profile.name}`;
+    return show("gate-unlock");
+  }
+  show("gate-words");
+}
+
+// The signing key from the words, if they are this account's.
+async function unlockWith(entropy) {
+  const mnemonic = await keys.entropyToMnemonic(entropy, wordlist);
+  const { privateKey, publicKey } = await keys.keyPairFromMnemonic(mnemonic);
+  if (publicKey !== profile.public_key) return false;
+  Object.assign(wallet, { privateKey, publicKey, entropy });
+  return true;
+}
+
+$("signin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("signin-err").textContent = "";
+  const { status, json } = await post("/api/session", { email: $("signin-email").value, password: $("signin-password").value });
+  if (status !== 200) return ($("signin-err").textContent = "That email and password don't match an account.");
+  $("signin-password").value = "";
+  signedIn(json.token);
+});
+
+let invite = null;
+$("register-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("register-err").textContent = "";
+  const { status, json } = await post("/api/register", {
+    name: $("reg-name").value.trim(), email: $("reg-email").value, password: $("reg-password").value, invite,
+  });
+  if (status !== 201) {
+    const errs = json?.errors || {};
+    return ($("register-err").textContent = errs.email?.[0] === "has already been taken" ? "There's already an account with that email. Sign in instead."
+      : errs.email ? "That doesn't look like an email address."
+      : errs.password ? "Use at least 8 characters for your password."
+      : errs.detail === "invalid_invite" ? "This invite link has expired. Ask your friend for a new one, or sign up without it."
+      : "Couldn't create the account. Check the fields and try again.");
+  }
+  $("reg-password").value = "";
+  $("auth-invite").hidden = true; invite = null;
+  signedIn(json.token);
+});
+// Back to a blank "Sign in", as after signing out: both forms emptied, so the
+// next person sees nothing of the last one's.
+function showSignIn() {
+  for (const form of ["signin-form", "register-form"]) $(form).reset();
+  $("signin-err").textContent = ""; $("register-err").textContent = "";
+  $("auth-invite").hidden = true; invite = null;
+  $("register-form").hidden = true; $("signin-form").hidden = false;
+}
+$("to-register").addEventListener("click", () => { $("signin-form").hidden = true; $("register-form").hidden = false; $("reg-name").focus(); });
+$("to-signin").addEventListener("click", () => { $("register-form").hidden = true; $("signin-form").hidden = false; $("signin-email").focus(); });
+
+let resetCode = null;
+$("reset-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { status, json } = await post("/api/password_reset", { code: resetCode, password: $("reset-password").value });
+  if (status === 200) { $("reset-password").value = ""; resetCode = null; history.replaceState(null, "", "/"); return signedIn(json.token); }
+  $("reset-err").textContent = json?.errors?.password ? "Use at least 8 characters." : "This reset link was already used, or it's not valid. Ask an admin for a new one.";
+});
+
+async function openApp() {
+  show("app");
+  if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/home");
+  $("admin-tab").hidden = !wallet.admin;
+  showTab();
+  await loadPrice();
+  await refresh();
+  loadKeys();
+}
+
+// Clears what the last person saw, the one-time agent key above all.
+function clearScreens() {
+  me = null;
+  $("mcp-cmd").textContent = ""; $("made").hidden = true; $("result").hidden = true;
+  $("invite-url").textContent = ""; $("invited").hidden = true; $("friend-err").textContent = "";
+  $("admin-link").textContent = ""; $("admin-link-box").hidden = true; $("admin-result").hidden = true; $("admin-tab").hidden = true;
+  $("out-rush").textContent = ""; $("out-storm").textContent = "";
+}
+
+// Lock: forget the key but stay signed in. Unlocking needs the passkey or words.
+function lock() {
+  if (wallet) { delete wallet.privateKey; delete wallet.entropy; }
+  clearScreens();
+  unlockStep();
+}
+
+// Sign out: forget the key and the session. The passkey-sealed words stay on
+// this device (useless without the passkey); "Forget this device" removes them.
+function signOut() {
+  localStorage.removeItem(SESSION);
+  wallet = null; profile = null;
+  clearScreens();
+  showSignIn();
+  history.replaceState(null, "", "/");
+  start();
+}
+document.querySelectorAll(".signout").forEach((b) => b.addEventListener("click", signOut));
+
+// ---- 1. Make the 12 words, once ------------------------------------------------
+let setupEntropy = null, checks = [];
+
+async function startSetup() {
+  setupEntropy = crypto.getRandomValues(new Uint8Array(16));
+  const words = (await keys.entropyToMnemonic(setupEntropy, wordlist)).split(" ");
+  $("words").innerHTML = words.map((w) => `<li>${w}</li>`).join("");
+  // Three different positions to check, in order.
+  checks = [...crypto.getRandomValues(new Uint8Array(12))].map((r, i) => [r, i]).sort((a, b) => a[0] - b[0]).slice(0, 3).map(([, i]) => i).sort((a, b) => a - b);
+  $("confirm").innerHTML = checks.map((i) => `<label class="field"><span>Word ${i + 1}</span><input data-i="${i}" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>`).join("");
+  $("setup-show").hidden = false; $("setup-confirm").hidden = true;
+  show("gate-setup");
+}
+
+$("setup-wrote").addEventListener("click", () => {
+  $("setup-show").hidden = true; $("setup-confirm").hidden = false;
+  $("confirm").querySelector("input").focus();
+});
+$("setup-back").addEventListener("click", () => { $("setup-show").hidden = false; $("setup-confirm").hidden = true; });
+
+$("setup-confirm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const words = (await keys.entropyToMnemonic(setupEntropy, wordlist)).split(" ");
+  const wrong = [...$("confirm").querySelectorAll("input")].filter((inp) => inp.value.trim().toLowerCase() !== words[inp.dataset.i]);
+  if (wrong.length) return ($("setup-err").textContent = `Word ${Number(wrong[0].dataset.i) + 1} doesn't match. Check your list.`);
+
+  const { publicKey } = await keys.keyPairFromMnemonic(words.join(" "));
+  const { status } = await api("POST", "/api/wallet_key", { public_key: publicKey });
+  if (status !== 200) return ($("setup-err").textContent = "This account already has its words. Unlock with them instead.");
+  profile.public_key = publicKey;
+  await unlockWith(setupEntropy);
+  setupEntropy = null;
+  offerPasskey();
+});
+
+// ---- 2. Remember this device -------------------------------------------------
+function offerPasskey() {
+  if (!keys.passkeysAvailable()) return openApp();
+  $("remember-err").textContent = "";
+  show("gate-remember");
+}
+
+$("remember-no").addEventListener("click", openApp);
+$("remember-yes").addEventListener("click", async () => {
+  try {
+    const credentialId = await keys.createPasskey(wallet.name);
+    if (!credentialId) {
+      $("remember-err").textContent = "This passkey can't seal your words (it has no PRF support). Your wallet stays open until you reload or close this page.";
+      return setTimeout(openApp, 2500);
+    }
+    const sealed = await keys.seal(credentialId, wallet.entropy);
+    localStorage.setItem(VAULT, JSON.stringify({ ...sealed, publicKey: wallet.publicKey }));
+    openApp();
+  } catch (err) {
+    $("remember-err").textContent = `No passkey was saved (${err.message}). You can try again, or choose Not now.`;
+  }
+});
+
+// ---- 3. Unlock with a passkey ------------------------------------------------
+$("unlock").addEventListener("click", async () => {
+  $("unlock-err").textContent = "";
+  try {
+    const entropy = await keys.unseal(vault());
+    if (await unlockWith(entropy)) return openApp();
+    $("unlock-err").textContent = "These sealed words aren't this account's.";
+  } catch (err) {
+    $("unlock-err").textContent = `Couldn't unlock (${err.message}).`;
+  }
+});
+$("use-words").addEventListener("click", () => show("gate-words"));
+$("forget").addEventListener("click", () => { localStorage.removeItem(VAULT); unlockStep(); });
+
+// ---- 4. Open with the 12 words -----------------------------------------------
+$("words-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("words-err").textContent = "";
+  const entropy = await keys.mnemonicToEntropy($("words-in").value, wordlist);
+  if (!entropy) return ($("words-err").textContent = "Those aren't 12 valid words. Check the spelling and the order.");
+  if (!(await unlockWith(entropy))) return ($("words-err").textContent = "These aren't this account's words.");
+  $("words-in").value = "";
+  vault()?.publicKey === wallet.publicKey ? openApp() : offerPasskey();
+});
+
+// ---- The wallet ----------------------------------------------------------------
+const nameOf = (id) => {
+  const a = directory.find((x) => x.id === id);
+  return !a ? `account ${id}` : a.kind === "external" ? "a deposit" : a.name;
+};
+const usd = (sats) => price == null ? "" : (sats * price / 1e8).toLocaleString("en-US", { style: "currency", currency: "USD" });
+
+async function refresh() {
+  const { status, json } = await api("GET", "/api/accounts");
+  if (status === 200) render(json.data);
+}
+
+function render(accounts) {
+  directory = accounts;
+  const before = me?.balance;
+  me = accounts.find((a) => a.id === wallet.accountId);
+  $("who").textContent = `${me.name}'s balance`;
+  $("balance").innerHTML = `${fmt(me.balance)}<small>sats</small>`;
+  $("balance-usd").textContent = usd(me.balance) ? `About ${usd(me.balance)}` : "";
+  if (before !== undefined && before !== me.balance) {
+    $("balance").classList.remove("bump"); void $("balance").offsetWidth; $("balance").classList.add("bump");
+  }
+  const others = accounts.filter((a) => a.kind === "user" && a.id !== me.id);
+  if (!others.some((a) => String(a.id) === $("to").value)) $("to").value = others[0]?.id ?? "";
+  renderPick(others);
+  $("available").textContent = `You have ${fmt(me.balance)} sats${usd(me.balance) ? `, about ${usd(me.balance)}` : ""}.`;
+  $("send").disabled = !others.length;
+  updateUsdHint();
+  renderPeople(others);
+  loadPayments();
+  loadRequests();
+}
+
+// Friend requests: ones to answer, and ones waiting on someone else.
+async function loadRequests() {
+  const { status, json } = await api("GET", "/api/friend_requests");
+  if (status !== 200) return;
+  const { incoming, outgoing } = json;
+  $("requests-box").hidden = !incoming.length && !outgoing.length;
+  $("requests-badge").hidden = !incoming.length;
+  $("requests-badge").textContent = incoming.length;
+  $("requests").innerHTML =
+    incoming.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}</div><div class="when">${esc(p.tag)} wants to be friends</div></div>
+      <button type="button" class="btn" data-accept="${p.id}">Accept</button>
+      <button type="button" class="btn quiet" data-drop="${p.id}">Decline</button></li>`).join("") +
+    outgoing.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}</div><div class="when">${esc(p.tag)} · <span class="waiting">waiting for them to accept</span></div></div>
+      <button type="button" class="btn quiet" data-drop="${p.id}">Cancel</button></li>`).join("");
+}
+$("requests").addEventListener("click", async (e) => {
+  const accept = e.target.dataset.accept, drop = e.target.dataset.drop;
+  if (!accept && !drop) return;
+  const name = e.target.closest("li").querySelector(".what").textContent;
+  await busy(e.target, () => accept
+    ? api("POST", `/api/friend_requests/${accept}/accept`)
+    : api("DELETE", `/api/friend_requests/${drop}`));
+  if (accept) note("friend-ok", `${name} is now your friend.`);
+  refresh();
+});
+
+// Who to pay: one round button per friend.
+// Paying someone who hasn't set up yet is allowed: the sats sit in their
+// account until they open their wallet, like money sent to a new phone number.
+function noteRecipient() {
+  const f = directory.find((a) => String(a.id) === $("to").value);
+  $("to-note").textContent = f && !f.set_up
+    ? `${f.name} hasn't set up their wallet yet. You can still pay: the sats wait in their account until they do.` : "";
+}
+
+function renderPick(friends) {
+  $("pick").innerHTML = friends.length
+    ? friends.map((f) => `<button type="button" role="radio" aria-checked="${String(f.id) === $("to").value}" data-id="${f.id}">${avatar(f)}${esc(f.name)}</button>`).join("")
+    : `<p class="none">No friends yet. <a href="#/friends">Add one</a> to pay them.</p>`;
+  noteRecipient();
+}
+$("pick").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-id]");
+  if (!b) return;
+  $("to").value = b.dataset.id;
+  $("pick").querySelectorAll("button").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+  noteRecipient();
+});
+
+// ---- You and your friends ------------------------------------------------------
+function renderPeople(friends) {
+  if (document.activeElement !== $("my-name")) $("my-name").value = me.name;
+  $("my-tag").textContent = me.tag;
+  $("my-tag-2").textContent = me.tag;
+  $("friends").innerHTML = friends.length
+    ? friends.map((f) => `<li>${avatar(f)}<div class="grow"><div class="what">${esc(f.name)}</div><div class="when">${esc(f.tag)}${f.set_up ? "" : " · hasn't set up their wallet yet"}</div></div>
+        <button type="button" class="btn quiet" data-pay="${f.id}">Pay</button></li>`).join("")
+    : `<li><span class="empty">No friends yet. Ask someone by their tag, or invite someone new.</span></li>`;
+}
+$("friends").addEventListener("click", (e) => {
+  const id = e.target.dataset.pay;
+  if (!id) return;
+  $("to").value = id;
+  renderPick(directory.filter((a) => a.kind === "user" && a.id !== me.id));
+  location.hash = "#/pay";
+});
+
+async function copyFrom(button, text, label) {
+  await navigator.clipboard.writeText(text);
+  button.textContent = "Copied";
+  setTimeout(() => (button.textContent = label), 1500);
+}
+
+$("rename").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { status } = await busy($("rename"), () => api("PATCH", "/api/me", { name: $("my-name").value.trim() }));
+  if (status === 200) { $("my-name").blur(); note("rename-ok", "Saved."); refresh(); }
+});
+$("copy-tag").addEventListener("click", () => copyFrom($("copy-tag"), me.tag, "Copy"));
+
+$("add-friend").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("friend-err").textContent = "";
+  const { status, json } = await busy($("add-friend"), () => api("POST", "/api/friends", { tag: $("friend-tag").value }));
+  if (status === 201 || status === 200) {
+    $("friend-tag").value = "";
+    note("friend-ok", json.status === "friends" ? `${json.name} is now your friend.` : `Asked ${json.name}. You'll be friends once they accept.`);
+    return refresh();
+  }
+  $("friend-err").textContent = status === 404 ? "No one has that tag. Check it with your friend."
+    : json?.errors?.detail === "same_account" ? "That's your own tag." : "Couldn't add them. Try again.";
+});
+
+$("invite").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("friend-err").textContent = "";
+  const { status, json } = await busy($("invite"), () => api("POST", "/api/invites"));
+  if (status !== 201) return ($("friend-err").textContent = "Couldn't make a link. Try again.");
+  $("invited-label").textContent = "Send this link to them however you like. It's good for a week.";
+  $("invite-url").textContent = json.invite_url;
+  $("invited").hidden = false;
+});
+$("copy-invite").addEventListener("click", () => copyFrom($("copy-invite"), $("invite-url").textContent, "Copy"));
+
+async function loadPayments() {
+  const { json } = await api("GET", "/api/transfers?limit=200");
+  if (!json) return;
+  $("payments").innerHTML = json.data.length ? json.data.map((t) => {
+    const inbound = t.to_id === me.id;
+    const deposit = !directory.find((a) => a.id === t.from_id && a.kind === "user");
+    const what = inbound ? (deposit ? "Deposit" : `From ${esc(nameOf(t.from_id))}`) : `To ${esc(nameOf(t.to_id))}`;
+    const other = directory.find((a) => a.id === (inbound ? t.from_id : t.to_id) && a.kind === "user");
+    const icon = other ? avatar(other) : `<span class="avatar" style="background:var(--ink)" aria-hidden="true">₿</span>`;
+    return `<li>${icon}<div class="grow"><div class="what">${what}</div><div class="when">${when(t.inserted_at)}</div></div>
+      <div class="amt ${inbound ? "in" : "out"}">${inbound ? "+" : "−"}${fmt(t.amount)} sats</div></li>`;
+  }).join("") : `<li class="empty">No payments yet.</li>`;
+}
+
+function when(iso) {
+  const d = new Date(iso), s = (Date.now() - d) / 1000;
+  if (s < 60) return "Just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  return d.toLocaleString();
+}
+
+async function loadPrice() {
+  const res = await fetch("/api/price");
+  if (res.ok) {
+    price = Number((await res.json()).price);
+    $("price").innerHTML = `1 BTC = <strong>${price.toLocaleString("en-US", { style: "currency", currency: "USD" })}</strong>`;
+  }
+}
+
+function updateUsdHint() {
+  const n = Number($("amount").value);
+  $("amount-usd").textContent = n > 0 && price ? `About ${usd(n)}` : "";
+}
+
+// Runs a form's request with its buttons disabled, so a double click can't
+// send it twice, and turns them back on whatever happens.
+async function busy(el, fn) {
+  const buttons = el.tagName === "BUTTON" ? [el] : [...el.querySelectorAll("button")];
+  buttons.forEach((b) => (b.disabled = true));
+  try { return await fn(); } finally { buttons.forEach((b) => (b.disabled = false)); }
+}
+
+// A short note that clears itself.
+function note(id, text) {
+  $(id).textContent = text;
+  clearTimeout(note[id]);
+  note[id] = setTimeout(() => ($(id).textContent = ""), 3000);
+}
+
+function result(kind, text) {
+  const r = $("result");
+  r.hidden = false; r.className = `result ${kind}`; r.textContent = text;
+}
+
+// A payment signed with this wallet's key. The signature covers who pays,
+// who is paid, how much and the reference, so none can be changed on the way.
+async function pay(to, amount, reference = crypto.randomUUID()) {
+  const from = wallet.accountId;
+  const signature = await keys.sign(wallet.privateKey, keys.messages.payment(from, to, amount, reference));
+  return api("POST", "/api/transfers", { from_id: from, to_id: to, amount, signature }, reference);
+}
+
+$("send").addEventListener("click", async () => {
+  const to = Number($("to").value), amount = Number($("amount").value);
+  if (!(amount > 0) || !Number.isInteger(amount)) return result("bad", "Enter a whole number of sats, more than zero.");
+  const { status, json } = await busy($("send"), () => pay(to, amount));
+  if (status === 201) {
+    result("good", `Sent ${fmt(amount)} sats to ${nameOf(to)}.`);
+    $("amount").value = ""; updateUsdHint();
+  }
+  else if (json?.errors?.detail === "insufficient_funds") result("bad", `You have ${fmt(me.balance)} sats, so ${fmt(amount)} can't be sent.`);
+  else result("bad", "That payment didn't go through. Check the amount and try again.");
+  refresh();
+});
+// Starting the next payment clears the last one's message.
+$("amount").addEventListener("input", () => { $("result").hidden = true; updateUsdHint(); });
+$("chips").addEventListener("click", (e) => { if (e.target.dataset.v) { $("amount").value = e.target.dataset.v; $("result").hidden = true; updateUsdHint(); } });
+$("lock").addEventListener("click", lock);
+
+// ---- Admin -----------------------------------------------------------------------
+let everyone = [];
+
+async function loadAdmin() {
+  const { status, json } = await api("GET", "/api/accounts?scope=all");
+  if (status !== 200) return;
+  everyone = json.data;
+  const external = everyone.find((a) => a.kind === "external");
+  const people = everyone.filter((a) => a.kind === "user");
+  $("admin-total").innerHTML = `<strong>${people.length}</strong> people hold <strong>${fmt(Math.abs(external?.balance ?? 0))}</strong> sats, all added here.`;
+  $("everyone").innerHTML = people.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}${p.id === me.id ? " (you)" : ""}</div>
+      <div class="when">${esc(p.tag)}${p.set_up ? "" : " · no 12 words yet"}</div></div>
+      <div class="bal">${fmt(p.balance)} sats</div>
+      ${p.id === me.id ? "" : `<button type="button" class="btn quiet" data-link="${p.id}">Reset link</button>`}</li>`).join("");
+  const keep = $("dep-to").value;
+  $("dep-to").innerHTML = people.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.tag)})</option>`).join("");
+  if (keep) $("dep-to").value = keep;
+}
+
+function adminResult(kind, text) {
+  $("admin-result").hidden = false;
+  $("admin-result").className = `result ${kind}`;
+  $("admin-result").textContent = text;
+}
+
+async function showResetLink(account) {
+  const { status, json } = await api("POST", `/api/accounts/${account.id}/reset_code`);
+  if (status !== 201) return adminResult("bad", "Couldn't make a reset link.");
+  $("admin-link-label").textContent = `Password reset link for ${account.name}. It works once; making a new one cancels this one. Their sats still need their own words or passkey.`;
+  $("admin-link").textContent = json.reset_url;
+  $("admin-link-box").hidden = false;
+}
+
+// A deposit is a payment from the external account, signed with this
+// admin's own wallet key, so the server can tell the admin really sent it.
+$("deposit").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const external = everyone.find((a) => a.kind === "external");
+  const to = Number($("dep-to").value), amount = Number($("dep-amount").value);
+  const reference = crypto.randomUUID();
+  const { status } = await busy($("deposit"), async () => {
+    const signature = await keys.sign(wallet.privateKey, keys.messages.payment(external.id, to, amount, reference));
+    return api("POST", "/api/transfers", { from_id: external.id, to_id: to, amount, signature }, reference);
+  });
+  const name = everyone.find((a) => a.id === to)?.name;
+  if (status === 201) { adminResult("good", `Added ${fmt(amount)} sats to ${name}.`); $("dep-amount").value = ""; }
+  else adminResult("bad", "That deposit didn't go through.");
+  loadAdmin(); refresh();
+});
+
+$("dep-amount").addEventListener("input", () => ($("admin-result").hidden = true));
+$("everyone").addEventListener("click", (e) => {
+  const id = Number(e.target.dataset.link);
+  if (id) showResetLink(everyone.find((a) => a.id === id));
+});
+$("copy-admin-link").addEventListener("click", () => copyFrom($("copy-admin-link"), $("admin-link").textContent, "Copy"));
+
+// ---- Try to break it -----------------------------------------------------------
+const tests = {
+  async rush() {
+    const to = Number($("to").value), amount = Math.floor(me.balance / 4);
+    if (!to || amount < 1) return ($("out-rush").textContent = "You need some sats and someone to pay first.");
+    $("out-rush").textContent = "Sending…";
+    const results = await Promise.all(Array.from({ length: 10 }, () => pay(to, amount)));
+    const ok = results.filter((r) => r.status === 201).length;
+    await refresh();
+    $("out-rush").textContent = `${ok} of 10 went through (${fmt(amount)} sats each), ${10 - ok} refused. Your balance is ${fmt(me.balance)}, never below zero.`;
+  },
+  async storm() {
+    // A fixed small amount: this test is about retries, not the balance.
+    const to = Number($("to").value), amount = 1, reference = crypto.randomUUID();
+    if (!to || me.balance < 1) return ($("out-storm").textContent = "You need some sats and someone to pay first.");
+    $("out-storm").textContent = "Sending…";
+    const results = await Promise.all(Array.from({ length: 20 }, () => pay(to, amount, reference)));
+    const paid = results.filter((r) => r.status === 201).length, retries = results.filter((r) => r.status === 200).length;
+    await refresh();
+    $("out-storm").textContent = paid === 1 ? `Paid once. The other ${retries} were recognized as retries.` : `Paid ${paid} times.`;
+  },
+};
+document.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", () => tests[b.dataset.test]()));
+
+// ---- Agent keys --------------------------------------------------------------
+async function loadKeys() {
+  const { json } = await api("GET", "/api/agent_keys");
+  if (!json) return;
+  $("keys").innerHTML = json.data.map((k) => `<li>
+      <div class="grow"><div class="what">${esc(k.name)}</div><div class="when">Up to ${fmt(k.daily_limit)} sats a day, made ${new Date(k.inserted_at).toLocaleDateString()}</div></div>
+      <button type="button" class="btn quiet" data-revoke="${k.id}">Revoke</button></li>`).join("");
+}
+
+// The grant (account, name, limit, a fresh nonce) is signed here, so the
+// server can only make a key its owner actually asked for.
+$("newkey").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("newkey-err").textContent = "";
+  const name = $("agent-name").value.trim(), limit = Number($("agent-limit").value);
+  const { status, json } = await busy($("newkey"), async () => {
+    const nonce = keys.b64url(crypto.getRandomValues(new Uint8Array(16)));
+    const signature = await keys.sign(wallet.privateKey, keys.messages.grant(wallet.accountId, name, limit, nonce));
+    return api("POST", "/api/agent_keys", { name, daily_limit: limit, nonce, signature });
+  });
+  if (status !== 201) return ($("newkey-err").textContent = "Couldn't create the key. Check the name and limit and try again.");
+  $("newkey").reset();
+  $("mcp-cmd").textContent = `claude mcp add --transport http sats-ledger ${location.origin}/mcp \\\n  --header "Authorization: Bearer ${json.token}"`;
+  $("made").hidden = false;
+  loadKeys();
+});
+$("keys").addEventListener("click", async (e) => {
+  const id = e.target.dataset.revoke;
+  if (!id) return;
+  await api("DELETE", `/api/agent_keys/${id}`);
+  loadKeys();
+});
+// Copies the 12 words, space-separated, ready to paste into a password manager.
+$("copy-words").addEventListener("click", async () => {
+  const words = [...$("words").querySelectorAll("li")].map((li) => li.textContent).join(" ");
+  await navigator.clipboard.writeText(words);
+  $("copy-words").textContent = "Copied";
+  setTimeout(() => ($("copy-words").textContent = "Copy words"), 1500);
+});
+$("copy-cmd").addEventListener("click", async () => {
+  await navigator.clipboard.writeText($("mcp-cmd").textContent);
+  $("copy-cmd").textContent = "Copied";
+  setTimeout(() => ($("copy-cmd").textContent = "Copy"), 1500);
+});
+
+// ---- Start ---------------------------------------------------------------------
+async function start() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (params.get("reset")) { resetCode = params.get("reset"); return show("gate-reset"); }
+
+  const token = localStorage.getItem(SESSION);
+  if (token) return signedIn(token);
+
+  // A friend's invite opens straight on "Create your account".
+  invite = params.get("join");
+  if (invite) {
+    const res = await fetch(`/api/invites/${encodeURIComponent(invite)}`);
+    if (res.ok) {
+      $("auth-invite").textContent = `${(await res.json()).name} invited you. Create your account and you'll start as friends.`;
+      $("auth-invite").hidden = false;
+      $("signin-form").hidden = true; $("register-form").hidden = false;
+    } else invite = null;
+  }
+  show("gate-auth");
+}
+
+wordlist = await keys.loadWordlist();
+start();
+// Payments made elsewhere (by an agent, or another person) show up within seconds.
+setInterval(() => {
+  if (!wallet || $("app").hidden) return;
+  refresh();
+  if (!$("view-admin").hidden) loadAdmin();
+}, 5000);
+setInterval(() => { if (wallet) loadPrice(); }, 30000);
+</script>
+</body>
+</html>

@@ -19,6 +19,15 @@ defmodule SatsLedgerWeb.FallbackController do
 
   def call(conn, {:error, :not_found}), do: error(conn, :not_found, :not_found)
 
+  def call(conn, {:error, :unauthorized}), do: error(conn, :unauthorized, :unauthorized)
+
+  def call(conn, {:error, reason}) when reason in [:already_set_up, :key_in_use],
+    do: error(conn, :conflict, reason)
+
+  # The key is valid but may not do this (another account's data, or an
+  # admin-only action).
+  def call(conn, {:error, :forbidden}), do: error(conn, :forbidden, :forbidden)
+
   def call(conn, {:error, :missing_idempotency_key}),
     do: error(conn, :bad_request, :missing_idempotency_key)
 
@@ -26,7 +35,17 @@ defmodule SatsLedgerWeb.FallbackController do
     do: error(conn, :bad_request, :invalid_idempotency_key)
 
   def call(conn, {:error, reason})
-      when reason in [:insufficient_funds, :same_account, :idempotency_conflict],
+      when reason in [
+             :insufficient_funds,
+             :same_account,
+             :idempotency_conflict,
+             :invalid_signature,
+             :daily_limit_exceeded,
+             :invalid_reset_code,
+             :invalid_invite,
+             :invalid_grant,
+             :not_a_friend
+           ],
       do: error(conn, :unprocessable_entity, reason)
 
   def call(conn, {:error, :not_ready}), do: error(conn, :service_unavailable, :not_ready)

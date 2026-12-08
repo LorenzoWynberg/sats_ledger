@@ -47,7 +47,10 @@ defmodule SatsLedger.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:bandit, "~> 1.5"},
-      {:req, "~> 0.5"}
+      {:req, "~> 0.5"},
+      {:phoenix_live_view, "~> 1.2"},
+      {:phoenix_html, "~> 4.4"},
+      {:lazy_html, "~> 0.1.16", only: :test}
     ]
   end
 

@@ -10,6 +10,9 @@ defmodule SatsLedger.Application do
     children = [
       SatsLedgerWeb.Telemetry,
       SatsLedger.Repo,
+      # Messages between processes by topic: a transfer announces itself on
+      # "ledger", and every open live ledger page is subscribed to it.
+      {Phoenix.PubSub, name: SatsLedger.PubSub},
       SatsLedger.PriceServer,
       # Start to serve requests, typically the last entry
       SatsLedgerWeb.Endpoint

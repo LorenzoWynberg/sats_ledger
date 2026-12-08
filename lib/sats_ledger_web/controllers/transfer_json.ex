@@ -1,6 +1,10 @@
 defmodule SatsLedgerWeb.TransferJSON do
   alias SatsLedger.Ledger.Transfer
 
+  def index(%{transfers: transfers}) do
+    %{data: Enum.map(transfers, &show(%{transfer: &1}))}
+  end
+
   def show(%{transfer: %Transfer{} = transfer}) do
     %{
       id: transfer.id,
