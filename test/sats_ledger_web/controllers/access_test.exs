@@ -1,7 +1,7 @@
 defmodule SatsLedgerWeb.AccessTest do
   @moduledoc """
-  Who may do what over HTTP: setting up a wallet, signing in, signed payments,
-  admin keys and agent keys.
+  Who may do what over HTTP: signing up and in, the wallet key, signed
+  payments, admins, friends and agent keys.
   """
   use SatsLedgerWeb.ConnCase, async: true
 
@@ -31,7 +31,7 @@ defmodule SatsLedgerWeb.AccessTest do
   end
 
   describe "without a valid token" do
-    test "every ledger route is 401; the price and the sign-in steps stay public", ctx do
+    test "every ledger route is 401; the price and signing in stay public", ctx do
       for conn <- [
             build_conn(),
             with_key(build_conn(), "sk_not-a-real-key"),
@@ -46,7 +46,8 @@ defmodule SatsLedgerWeb.AccessTest do
                )
 
         refute get(conn, ~p"/api/price").status == 401
-        assert %{"challenge" => _} = json_response(get(conn, ~p"/api/session/challenge"), 200)
+        login = %{email: "x@y.z", password: "nope"}
+        assert json_response(post(conn, ~p"/api/session", login), 401)
       end
 
       assert Ledger.balance(ctx.bob.id) == 0
@@ -91,11 +92,10 @@ defmodule SatsLedgerWeb.AccessTest do
                json_response(pay(ctx.alice_conn, signed(attrs, "st-1"), "st-1"), 422)
     end
 
-    test "cannot read another account, create accounts, or get setup codes", ctx do
+    test "cannot read another account, or make reset links", ctx do
       assert json_response(get(ctx.alice_conn, ~p"/api/accounts/#{ctx.bob.id}"), 403)
       assert json_response(get(ctx.alice_conn, ~p"/api/accounts/#{ctx.bob.id}/entries"), 403)
-      assert json_response(post(ctx.alice_conn, ~p"/api/accounts", %{name: "eve"}), 403)
-      assert json_response(post(ctx.alice_conn, ~p"/api/accounts/#{ctx.bob.id}/setup_code"), 403)
+      assert json_response(post(ctx.alice_conn, ~p"/api/accounts/#{ctx.bob.id}/reset_code"), 403)
     end
 
     test "lists only its own transfers, whatever account_id it asks for", ctx do
@@ -121,52 +121,83 @@ defmodule SatsLedgerWeb.AccessTest do
     end
   end
 
-  describe "setting up a wallet and signing in" do
-    test "a setup code registers the person's key once; then they sign in by signature", ctx do
-      %{"id" => id} = json_response(post(ctx.admin, ~p"/api/accounts", %{name: "carol"}), 201)
+  describe "signing up, signing in, and the wallet key" do
+    @password "correct horse battery"
 
-      %{"setup_code" => code} =
-        json_response(post(ctx.admin, ~p"/api/accounts/#{id}/setup_code"), 201)
-
-      {public_key, private_key} = :crypto.generate_key(:eddsa, :ed25519)
-      body = %{setup_code: code, public_key: b64(public_key)}
-
-      assert %{"account_id" => ^id} = json_response(post(build_conn(), ~p"/api/setup", body), 200)
-
-      # The code is used up, and no new one can be issued: no one can swap the key.
-      assert json_response(post(build_conn(), ~p"/api/setup", body), 422)
-      assert json_response(post(ctx.admin, ~p"/api/accounts/#{id}/setup_code"), 409)
-
-      %{"challenge" => challenge} =
-        json_response(get(build_conn(), ~p"/api/session/challenge"), 200)
-
-      sig =
-        :crypto.sign(:eddsa, :none, Signing.sign_in_message(challenge), [private_key, :ed25519])
-
-      sign_in = %{public_key: b64(public_key), challenge: challenge, signature: b64(sig)}
-      %{"token" => token} = json_response(post(build_conn(), ~p"/api/session", sign_in), 200)
-
-      assert %{"name" => "carol", "balance" => 0} =
-               json_response(get(with_key(build_conn(), token), ~p"/api/accounts/#{id}"), 200)
+    defp register(attrs) do
+      post(
+        build_conn(),
+        ~p"/api/register",
+        Map.merge(%{name: "Carol", password: @password}, attrs)
+      )
     end
 
-    test "signing in fails with the wrong key or a challenge the server did not issue", ctx do
-      %{"challenge" => challenge} =
-        json_response(get(build_conn(), ~p"/api/session/challenge"), 200)
+    test "sign up, sign in, then register the key from the 12 words, once", _ctx do
+      assert %{"token" => token, "account_id" => id} =
+               json_response(register(%{email: "Carol@Example.com"}), 201)
 
-      {_public_key, private_key} = :crypto.generate_key(:eddsa, :ed25519)
-      {alice_public, _} = key_pair(ctx.alice.id)
+      # The same email, in any case, cannot sign up twice.
+      assert %{"errors" => %{"email" => _}} =
+               json_response(register(%{email: "carol@example.com"}), 422)
 
-      wrong_key =
-        :crypto.sign(:eddsa, :none, Signing.sign_in_message(challenge), [private_key, :ed25519])
+      login = %{email: "CAROL@example.com", password: @password}
 
-      body = %{public_key: b64(alice_public), challenge: challenge, signature: b64(wrong_key)}
-      assert json_response(post(build_conn(), ~p"/api/session", body), 401)
+      assert %{"account_id" => ^id} =
+               json_response(post(build_conn(), ~p"/api/session", login), 200)
 
-      made_up = "not-a-server-challenge"
-      sig = sign(ctx.alice.id, Signing.sign_in_message(made_up))
-      body = %{public_key: b64(alice_public), challenge: made_up, signature: b64(sig)}
-      assert json_response(post(build_conn(), ~p"/api/session", body), 401)
+      wrong = %{login | password: "not the password"}
+      assert json_response(post(build_conn(), ~p"/api/session", wrong), 401)
+
+      carol = with_key(build_conn(), token)
+
+      assert %{"public_key" => nil, "set_up" => false} =
+               json_response(get(carol, ~p"/api/me"), 200)
+
+      {public_key, _} = :crypto.generate_key(:eddsa, :ed25519)
+      body = %{public_key: b64(public_key)}
+      assert %{"set_up" => true} = json_response(post(carol, ~p"/api/wallet_key", body), 200)
+
+      # Once set, no one (someone who learned the password included) can swap it.
+      {other, _} = :crypto.generate_key(:eddsa, :ed25519)
+      assert json_response(post(carol, ~p"/api/wallet_key", %{public_key: b64(other)}), 409)
+      assert %{"public_key" => pk} = json_response(get(carol, ~p"/api/me"), 200)
+      assert pk == b64(public_key)
+    end
+
+    test "a short password, a bad email, or a bad invite is refused", _ctx do
+      assert %{"errors" => %{"password" => _}} =
+               json_response(register(%{email: "d@example.com", password: "short"}), 422)
+
+      assert %{"errors" => %{"email" => _}} =
+               json_response(register(%{email: "not an email"}), 422)
+
+      assert %{"errors" => %{"detail" => "invalid_invite"}} =
+               json_response(register(%{email: "e@example.com", invite: "forged"}), 422)
+    end
+
+    test "a session alone cannot pay: the payment needs the wallet key's signature", ctx do
+      attrs = %{from_id: ctx.alice.id, to_id: ctx.bob.id, amount: 1}
+      assert json_response(pay(ctx.alice_conn, attrs, "s-1"), 422)
+      assert Ledger.balance(ctx.bob.id) == 0
+    end
+
+    test "an admin's reset link sets a new password, once", ctx do
+      %{"account_id" => id} = json_response(register(%{email: "f@example.com"}), 201)
+      admin = ctx.alice |> Ecto.Changeset.change(admin: true) |> SatsLedger.Repo.update!()
+
+      %{"reset_url" => url} =
+        json_response(post(session_conn(admin), ~p"/api/accounts/#{id}/reset_code"), 201)
+
+      [_, code] = String.split(url, "#reset=")
+      body = %{code: code, password: "a brand new password"}
+
+      assert %{"account_id" => ^id} =
+               json_response(post(build_conn(), ~p"/api/password_reset", body), 200)
+
+      assert json_response(post(build_conn(), ~p"/api/password_reset", body), 422)
+
+      login = %{email: "f@example.com", password: "a brand new password"}
+      assert json_response(post(build_conn(), ~p"/api/session", login), 200)
     end
   end
 
@@ -242,15 +273,16 @@ defmodule SatsLedgerWeb.AccessTest do
       assert json_response(post(ctx.alice_conn, ~p"/api/friends", %{tag: ctx.alice.tag}), 422)
     end
 
-    test "invites someone new: a friend from the start, with a setup link", ctx do
-      conn = post(ctx.alice_conn, ~p"/api/invites", %{name: "Ana"})
+    test "an invite is a sign-up link: whoever signs up with it is a friend", ctx do
+      %{"invite_url" => url} = json_response(post(ctx.alice_conn, ~p"/api/invites"), 201)
+      [_, token] = String.split(url, "#join=")
 
-      assert %{"account" => %{"id" => id, "tag" => "ana#" <> _}, "setup_url" => url} =
-               json_response(conn, 201)
+      assert %{"name" => "alice"} =
+               json_response(get(build_conn(), ~p"/api/invites/#{token}"), 200)
 
-      assert url =~ "/#setup="
+      body = %{name: "Ana", email: "ana@example.com", password: "a long password", invite: token}
+      %{"account_id" => id} = json_response(post(build_conn(), ~p"/api/register", body), 201)
       assert SatsLedger.Friends.friends?(ctx.alice.id, id)
-      assert json_response(post(ctx.alice_conn, ~p"/api/invites", %{}), 422)
     end
 
     test "renames itself; the tag stays", ctx do
@@ -307,23 +339,23 @@ defmodule SatsLedgerWeb.AccessTest do
       assert Ledger.balance(ctx.bob.id) == 70
     end
 
-    test "adds people and makes setup links", ctx do
-      %{"id" => id} =
-        json_response(post(ctx.admin_wallet, ~p"/api/accounts", %{name: "dora"}), 201)
-
-      assert %{"setup_code" => _} =
-               json_response(post(ctx.admin_wallet, ~p"/api/accounts/#{id}/setup_code"), 201)
+    test "makes password reset links", ctx do
+      assert %{"reset_url" => _} =
+               json_response(
+                 post(ctx.admin_wallet, ~p"/api/accounts/#{ctx.bob.id}/reset_code"),
+                 201
+               )
     end
 
     test "a wallet that is not an admin's, or an admin's agent, gets none of it", ctx do
       bob_wallet = session_conn(ctx.bob)
       assert json_response(get(bob_wallet, ~p"/api/accounts?scope=all"), 403)
       assert json_response(deposit(bob_wallet, ctx.external, ctx.bob, 5, "d-3", ctx.bob), 403)
-      assert json_response(post(bob_wallet, ~p"/api/accounts", %{name: "x"}), 403)
+      assert json_response(post(bob_wallet, ~p"/api/accounts/#{ctx.alice.id}/reset_code"), 403)
 
       agent = agent_conn(ctx.alice)
       assert json_response(get(agent, ~p"/api/accounts?scope=all"), 403)
-      assert json_response(post(agent, ~p"/api/accounts", %{name: "x"}), 403)
+      assert json_response(post(agent, ~p"/api/accounts/#{ctx.bob.id}/reset_code"), 403)
       assert Ledger.balance(ctx.bob.id) == 0
     end
   end

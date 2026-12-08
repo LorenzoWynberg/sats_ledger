@@ -137,16 +137,13 @@ defmodule SatsLedgerWeb.MCPControllerTest do
              call_tool(ctx.conn, "add_friend", %{tag: "nobody#0000"})
   end
 
-  test "invite_friend makes a new friend with a setup link", ctx do
-    assert %{
-             "isError" => false,
-             "structuredContent" => %{
-               "account" => %{"id" => id, "name" => "Ana", "set_up" => false},
-               "setup_url" => url
-             }
-           } = call_tool(ctx.conn, "invite_friend", %{name: "Ana"})
+  test "invite_friend gives a sign-up link; signing up with it makes a friend", ctx do
+    assert %{"isError" => false, "structuredContent" => %{"invite_url" => url}} =
+             call_tool(ctx.conn, "invite_friend", %{})
 
-    assert url =~ "/#setup="
+    [_, token] = String.split(url, "#join=")
+    body = %{name: "Ana", email: "ana@example.com", password: "a long password", invite: token}
+    %{"account_id" => id} = json_response(post(build_conn(), ~p"/api/register", body), 201)
     assert SatsLedger.Friends.friends?(ctx.alice.id, id)
   end
 

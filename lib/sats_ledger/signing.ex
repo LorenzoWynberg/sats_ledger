@@ -22,9 +22,6 @@ defmodule SatsLedger.Signing do
     "sats_ledger agent grant v1\naccount:#{account_id}\nname:#{name}\ndaily_limit:#{daily_limit}\nnonce:#{nonce}"
   end
 
-  @doc "What a wallet signs to sign in, for a challenge the server issued."
-  def sign_in_message(challenge), do: "sats_ledger sign in v1\nchallenge:#{challenge}"
-
   @doc "Whether `signature` is `public_key`'s signature of `message`. Malformed input is just false."
   @spec valid?(binary(), binary() | nil, binary() | nil) :: boolean()
   def valid?(message, <<_::512>> = signature, <<_::256>> = public_key) do

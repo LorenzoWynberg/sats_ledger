@@ -41,7 +41,8 @@ defmodule SatsLedgerWeb.FallbackController do
              :idempotency_conflict,
              :invalid_signature,
              :daily_limit_exceeded,
-             :invalid_setup_code,
+             :invalid_reset_code,
+             :invalid_invite,
              :invalid_grant,
              :not_a_friend
            ],

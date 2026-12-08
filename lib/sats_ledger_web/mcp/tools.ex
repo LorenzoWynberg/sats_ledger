@@ -7,8 +7,8 @@ defmodule SatsLedgerWeb.MCP.Tools do
   account: it sees that account's balance and payments, and `send` moves sats
   out of it, within the limit, to the account's friends only. There is no
   tool to choose the sender, so an agent cannot spend anyone else's sats, and
-  none that deposits. An agent may add friends and invite new people for its
-  owner, which costs nothing: a new account starts with 0 sats.
+  none that deposits. An agent may add friends and make invite links for its
+  owner, which cost nothing.
 
   `send` requires an `idempotency_key`. Agents retry (a timeout, a re-planned
   step), and a retry with the same key returns the original payment instead of
@@ -20,7 +20,7 @@ defmodule SatsLedgerWeb.MCP.Tools do
 
   alias SatsLedger.{Friends, Ledger, PriceServer}
   alias SatsLedger.Auth.ApiKey
-  alias SatsLedgerWeb.{AccountJSON, ChangesetJSON, FriendController, PriceJSON, TransferJSON}
+  alias SatsLedgerWeb.{AccountJSON, ChangesetJSON, PriceJSON, TransferJSON}
 
   @default_limit 50
   @max_limit 200
@@ -68,13 +68,9 @@ defmodule SatsLedgerWeb.MCP.Tools do
     %{
       name: "invite_friend",
       description:
-        "Invite someone new: makes an account for them, as your friend, and returns a setup_url to give them. They open it to create their wallet. Each call makes a new account, so call it once per person.",
-      inputSchema: %{
-        type: "object",
-        properties: %{name: %{type: "string", description: "Their name"}},
-        required: ["name"]
-      },
-      annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: false}
+        "A link to give someone who has no account yet. Whoever signs up with it starts as your friend. Nothing is sent: share the link yourself. Good for a week.",
+      inputSchema: %{type: "object", properties: %{}},
+      annotations: %{readOnlyHint: true}
     },
     %{
       name: "get_price",
@@ -155,18 +151,8 @@ defmodule SatsLedgerWeb.MCP.Tools do
     end
   end
 
-  def call("invite_friend", args, %ApiKey{account_id: id}) do
-    case Friends.invite(id, %{"name" => args["name"]}) do
-      {:ok, account, code} ->
-        {:ok,
-         %{
-           account: Map.delete(AccountJSON.show(%{account: account, balance: nil}), :balance),
-           setup_url: FriendController.setup_url(code)
-         }}
-
-      {:error, %Ecto.Changeset{} = changeset} ->
-        {:error, ChangesetJSON.error(%{changeset: changeset}).errors}
-    end
+  def call("invite_friend", _args, %ApiKey{account_id: id}) do
+    {:ok, %{invite_url: SatsLedgerWeb.Session.invite_url(id)}}
   end
 
   def call("get_price", _args, _key) do

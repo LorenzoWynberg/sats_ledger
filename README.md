@@ -16,22 +16,20 @@ mix setup          # fetch deps, create + migrate the database, run the seeds
 mix phx.server     # serves http://localhost:4000
 ```
 
-Then make yourself the first admin. This creates your account and prints the
-link that sets up your wallet:
+Open **http://localhost:4000**, create your account (name, email, password;
+nothing is emailed), and make your 12 words. Then make yourself the first
+admin:
 
 ```sh
-mix sats.admin new "your name"
+mix sats.admin you@example.com
 ```
 
-Everything happens in one page, **http://localhost:4000**, the wallet. A person
-opens their setup link, gets 12 words made in their browser, and from then on
-unlocks with a passkey (or types the words on a new device). Its tabs: **Home**
-(balance and activity), **Pay**, **Friends** (your tag, adding and inviting
-friends), and **Me** (your name, AI agent keys with a daily limit, and bursts
-of concurrent payments to try to break the ledger). An admin's wallet has one
-more, **Admin**: everyone and their balances, adding people with a setup link,
-and adding sats, each deposit signed by the admin's wallet. Make an existing
-account an admin with `mix sats.admin <tag>`. (`/admin` leads to that tab.)
+Everything happens in that one page, the wallet. Its tabs: **Home** (balance
+and activity), **Pay**, **Friends** (your tag, adding friends, invite links),
+and **Me** (your name, AI agent keys with a daily limit, and bursts of
+concurrent payments to try to break the ledger). An admin's wallet has one
+more, **Admin**: everyone and their balances, adding sats (each deposit signed
+by the admin's wallet), and password reset links. (`/admin` leads to that tab.)
 
 `mix setup` also runs `priv/repo/seeds.exs`, which creates the **external
 account**. On a fresh database it is account `1`. It stands for the world
@@ -80,32 +78,39 @@ funds check:
 
 | Caller | How they prove it | Reads | Sends |
 |---|---|---|---|
-| Admin | their own wallet, if the account is an admin's (`mix sats.admin`) | every account | deposits only (from the external account), each signed by their wallet; creates accounts and setup links |
+| Admin | their own wallet, if the account is an admin's (`mix sats.admin`) | every account | deposits only (from the external account), each signed by their wallet; makes password reset links |
 | Script | an admin key, `mix sats.key admin "name"`, for curl and automation | every account | the same as an admin, without signing |
-| Person | their wallet: an Ed25519 key made from 12 words, in the browser | their own account; their friends' names | to their friends, each payment signed with their key |
+| Person | email and password to sign in; an Ed25519 key made from 12 words, in the browser, to pay | their own account; their friends' names | to their friends, each payment signed with their key |
 | Agent | an agent key the person made in their wallet | the person's account; their friends' names | to the person's friends, up to a daily limit the person signed |
 
-**Setting up.** An admin creates the account and a one-time setup link
-(`POST /api/accounts/:id/setup_code`). Opening it, the wallet makes 12 words
-(BIP39) in the browser, derives an Ed25519 key from them and registers only the
-public key (`POST /api/setup`). The link then stops working, and no new one can
-be made: once an account has a key, no one can swap it.
+**Two locks, like a banking app.** The email and password sign in to the
+server (`POST /api/register`, `POST /api/session`): a 12-hour session token
+that reads the account and does everyday things (friends, your name). The
+password is stored as a salted PBKDF2-SHA256 hash (600,000 rounds, from
+Erlang's own `:crypto`). Paying needs the second lock: after the first sign-in
+the wallet makes 12 words (BIP39) in the browser, derives an Ed25519 key from
+them and registers only the public key (`POST /api/wallet_key`), once. No one
+can swap it afterwards, admins and anyone who learns the password included.
 
 **Friends.** Every user account has a tag such as `ana#4821`: its name boiled
 down to letters and digits, plus 4 random digits. The tag never changes, even
 when the person renames themselves (`PATCH /api/me`). A person sees, and may
 pay, only their friends, and becomes friends with someone by adding their tag
-(`POST /api/friends`) or by inviting someone new (`POST /api/invites`), which
-makes that person's account and setup link with the two already friends.
+(`POST /api/friends`) or by sending someone new an invite link
+(`POST /api/invites`): whoever signs up with it starts as their friend. Nothing
+is emailed; the person shares the link however they like.
 Friendship is mutual. The friends check runs inside the transfer's
 transaction, so it holds for wallets and agents alike; deposits go to anyone.
 
-**Signing in.** The wallet asks for a challenge (`GET /api/session/challenge`),
-signs it and gets a 12-hour session token (`POST /api/session`). No password,
-and no server-made key to paste. A session can only *read*: each payment also
-carries the owner's signature over `from`, `to`, `amount` and the
-`Idempotency-Key`, so a stolen session token shows balances but moves nothing,
-and a signed payment cannot be altered or reused under another key.
+**Signed payments.** Each payment carries the owner's signature over `from`,
+`to`, `amount` and the `Idempotency-Key`, so a stolen password or session
+token shows balances but moves nothing, and a signed payment cannot be
+altered or reused under another key.
+
+**Forgotten password.** No email is sent: an admin makes a one-time reset
+link in the Admin tab (`POST /api/accounts/:id/reset_code`) and hands it over
+(`POST /api/password_reset`). It changes only the password; the sats still
+need the person's 12 words or passkey, so an admin cannot use it to spend.
 
 **On a device.** The wallet can seal the 12 words with a passkey (its PRF
 secret becomes an AES-GCM key), so a fingerprint, face or PIN unlocks it next
@@ -117,14 +122,15 @@ that grant; the server makes an `sk_` key for it and shows it once
 count against the limit (sats sent since midnight UTC), summed under the
 sender's row lock so two payments cannot both squeeze under it.
 
-Keys and setup codes are 32 random bytes; only their SHA-256 hash is stored.
+Keys and reset codes are 32 random bytes; only their SHA-256 hash is stored.
 `mix sats.key revoke <id>` stops any key at once.
 
 **What this does not do.** There is no admin recovery: if a person loses their
 12 words and every device they unlocked, the account is gone for good. That is
 the price of the server not being able to spend for them. This is a demo, too:
 the 12 words are not compatible with any bitcoin wallet (they only make this
-ledger's signing key), and sessions cannot be revoked before they expire.
+ledger's signing key), sessions cannot be revoked before they expire, and
+signing in has no rate limit or second factor.
 
 ## API
 
@@ -135,38 +141,41 @@ wallet session token, see above) on all but the public routes. The routes:
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/api/accounts` | Every account (admin), or you and your friends; only your own balance |
-| POST | `/api/accounts` | Create a user account |
 | GET | `/api/accounts/:id` | Show an account and its balance |
 | GET | `/api/accounts/:id/entries` | List an account's entries, newest first |
-| POST | `/api/accounts/:id/setup_code` | A one-time setup code for an account with no key yet (admin) |
+| POST | `/api/accounts/:id/reset_code` | A one-time password reset link for a person (admin) |
 | GET | `/api/transfers` | List transfers, newest first; `account_id` narrows to one account |
 | POST | `/api/transfers` | Move sats: a deposit (admin), a signed payment (wallet), or an agent's |
 | GET, POST, DELETE | `/api/agent_keys` | A wallet's agent keys: list, create from a signed grant, revoke |
 | GET, PATCH | `/api/me` | Your account, with your tag; `PATCH` with `{"name": ...}` renames you |
 | POST | `/api/friends` | Add a friend by tag: `{"tag": "ana#4821"}` |
-| POST | `/api/invites` | Invite someone new as a friend: `{"name": "Ana"}`; returns their `setup_url` |
+| POST | `/api/invites` | A sign-up link (`invite_url`); whoever signs up with it becomes your friend |
+| GET | `/api/invites/:token` | Who sent an invite (public) |
 | GET | `/api/price` | Latest BTC/USD price (public) |
-| GET | `/api/session/challenge` | A challenge to sign (public) |
-| POST | `/api/session` | A signed challenge for a session token (public) |
-| POST | `/api/setup` | Register a wallet's public key with a setup code (public) |
+| POST | `/api/register` | Sign up: `name`, `email`, `password` (8+ characters), optional `invite` (public) |
+| POST | `/api/session` | Sign in: `email`, `password`, for a session token (public) |
+| POST | `/api/password_reset` | A new `password` with an admin's reset `code` (public) |
+| POST | `/api/wallet_key` | Register the public key made from your 12 words, once |
 
 The responses below were captured from a real run on a fresh database. Ids,
 timestamps and the price will differ on yours.
 
-### Create an account: `POST /api/accounts`
+### Sign up: `POST /api/register`
 
-Body: `{"name": "alice"}` (required, at most 255 characters). The account starts
-with balance 0 and `kind` is always `"user"`.
+Body: `{"name": "alice", "email": "alice@example.com", "password": "..."}`. The
+account starts with balance 0 and `kind` is always `"user"`. The reply carries
+a session token, as signing in (`POST /api/session`) does.
 
 ```sh
-curl -i -X POST http://localhost:4000/api/accounts \
-  -H 'content-type: application/json' -d '{"name":"alice"}'
+curl -i -X POST http://localhost:4000/api/register \
+  -H 'content-type: application/json' \
+  -d '{"name":"alice","email":"alice@example.com","password":"correct horse"}'
 ```
 
 ```
 HTTP/1.1 201 Created
 
-{"id":2,"name":"alice","balance":0,"kind":"user"}
+{"token":"SFMyNTY...","account_id":2}
 ```
 
 ### Show an account: `GET /api/accounts/:id`
@@ -298,7 +307,7 @@ below are produced by `SatsLedgerWeb.FallbackController`: a controller returns
 | 400 | `{"errors":{"detail":"invalid_idempotency_key"}}` | `POST /api/transfers` with an `Idempotency-Key` header that is not valid UTF-8 |
 | 401 | `{"errors":{"detail":"unauthorized"}}` | no valid key or session token; a failed sign-in |
 | 403 | `{"errors":{"detail":"forbidden"}}` | the caller may not do this: another person's account, an admin sending from a user account, an agent sending from an account not its own |
-| 409 | `{"errors":{"detail":"already_set_up"}}` | a setup code for an account that already has a key (`key_in_use`: these words already belong to another account) |
+| 409 | `{"errors":{"detail":"already_set_up"}}` | a wallet key for an account that already has one (`key_in_use`: these words already belong to another account) |
 | 404 | `{"errors":{"detail":"not_found"}}` | unknown account id (in the URL, or `from_id` / `to_id` in a transfer) |
 | 422 | `{"errors":{"detail":"insufficient_funds"}}` | the sender is a user account and its balance is below `amount` |
 | 422 | `{"errors":{"detail":"same_account"}}` | `from_id` equals `to_id` (or you added your own tag) |
@@ -306,7 +315,7 @@ below are produced by `SatsLedgerWeb.FallbackController`: a controller returns
 | 422 | `{"errors":{"detail":"idempotency_conflict"}}` | the key was already used for a different request |
 | 422 | `{"errors":{"detail":"invalid_signature"}}` | a wallet payment or agent grant whose signature is missing or not the owner's for exactly this request |
 | 422 | `{"errors":{"detail":"daily_limit_exceeded"}}` | an agent's payment would pass the daily limit its owner signed |
-| 422 | `{"errors":{"detail":"invalid_setup_code"}}` | a setup code that is unknown or already used |
+| 422 | `{"errors":{"detail":"invalid_reset_code"}}` | a reset code that is unknown or already used (`invalid_invite`: an invite that is forged or older than a week) |
 | 422 | `{"errors":{"amount":["must be greater than 0"]}}` | validation failure: field name mapped to a list of messages (also a missing `name`, a missing or non-integer `amount`, ...) |
 | 503 | `{"errors":{"detail":"not_ready"}}` | `GET /api/price` before the first successful fetch |
 
@@ -384,7 +393,7 @@ daily limit they signed.** Admin keys and wallet sessions are refused (403).
 | `my_payments` | Payments into and out of your account |
 | `list_friends` | You and your friends, the only people you can pay (only your balance) |
 | `add_friend` | Add a friend by their tag |
-| `invite_friend` | Make an account for someone new, as a friend; returns their setup link |
+| `invite_friend` | A sign-up link to give someone new; whoever signs up with it becomes a friend |
 | `get_price` | The BTC/USD price |
 | `send` | Send sats from your account; `idempotency_key` required |
 

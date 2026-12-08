@@ -92,7 +92,6 @@ export async function sign(privateKey, message) {
 export const messages = {
   payment: (from, to, amount, key) => `sats_ledger payment v1\nfrom:${from}\nto:${to}\namount:${amount}\nkey:${key}`,
   grant: (account, name, limit, nonce) => `sats_ledger agent grant v1\naccount:${account}\nname:${name}\ndaily_limit:${limit}\nnonce:${nonce}`,
-  signIn: (challenge) => `sats_ledger sign in v1\nchallenge:${challenge}`,
 };
 
 // ---- Keeping the words on this device with a passkey ------------------------

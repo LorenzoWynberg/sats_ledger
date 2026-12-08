@@ -161,13 +161,45 @@
     </nav>
   </header>
 
-  <!-- 1. Setting up, from an admin's setup link -->
+  <!-- 0. Signing in, or signing up -->
+  <section class="gate card" id="gate-auth" hidden>
+    <p class="warn" id="auth-invite" hidden></p>
+    <form id="signin-form">
+      <h2>Sign in</h2>
+      <label class="field"><span>Email</span><input id="signin-email" type="email" autocomplete="username" required></label>
+      <label class="field"><span>Password</span><input id="signin-password" type="password" autocomplete="current-password" required></label>
+      <div class="row"><button class="btn">Sign in</button><button type="button" class="linkish" id="to-register">New here? Create an account</button></div>
+      <p class="err" id="signin-err" role="alert"></p>
+    </form>
+    <form id="register-form" hidden>
+      <h2>Create your account</h2>
+      <label class="field"><span>Your name</span><input id="reg-name" autocomplete="name" maxlength="255" required></label>
+      <label class="field"><span>Email</span><input id="reg-email" type="email" autocomplete="username" required></label>
+      <label class="field"><span>Password</span><input id="reg-password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p class="hint" style="margin:-6px 0 14px">At least 8 characters. Nothing is emailed: your email is just how you sign in.</p>
+      <div class="row"><button class="btn">Create account</button><button type="button" class="linkish" id="to-signin">I have an account</button></div>
+      <p class="err" id="register-err" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- 0b. A new password, from an admin's reset link -->
+  <section class="gate card" id="gate-reset" hidden>
+    <form id="reset-form">
+      <h2>Set a new password</h2>
+      <p>This changes only your password. Your sats still open with your 12 words or passkey.</p>
+      <label class="field"><span>New password</span><input id="reset-password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <div class="row"><button class="btn">Save and sign in</button></div>
+      <p class="err" id="reset-err" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- 1. Making the 12 words, after the first sign-in -->
   <section class="gate card" id="gate-setup" hidden>
     <div id="setup-show">
       <h2>Your 12 words</h2>
-      <p>These words are your wallet. They were made in this browser and are never sent anywhere: the server only learns a public key made from them.</p>
+      <p>Your password signs you in. These words are the key that spends your sats: every payment is signed with it, in this browser. They were made here and are never sent anywhere; the server only learns a public key made from them.</p>
       <ol class="words" id="words"></ol>
-      <p class="warn">Write them down or save them in a password manager, in order, and keep them somewhere safe. Anyone with them can spend your sats. If you lose them and every device you unlocked, nobody can get your account back, not even an admin.</p>
+      <p class="warn">Write them down or save them in a password manager, in order, and keep them somewhere safe. Anyone with them can spend your sats. If you lose them and every device you unlocked, nobody can get your sats back, not even an admin.</p>
       <div class="row"><button class="btn" id="setup-wrote">I saved them</button><button type="button" class="btn quiet" id="copy-words">Copy words</button></div>
     </div>
     <form id="setup-confirm" hidden>
@@ -190,23 +222,23 @@
   <!-- 3. Unlocking a device that has a passkey -->
   <section class="gate card" id="gate-unlock" hidden>
     <h2 id="unlock-title">Welcome back</h2>
-    <p>Unlock your wallet with the passkey on this device.</p>
+    <p>You're signed in. Unlock your wallet with the passkey on this device.</p>
     <div class="row"><button class="btn" id="unlock">Unlock with passkey</button><button type="button" class="linkish" id="use-words">Use my 12 words instead</button></div>
     <p class="err" id="unlock-err" role="alert"></p>
-    <p class="hint" style="margin-top:12px"><button type="button" class="linkish" id="forget" style="font-weight:500">Forget this device</button></p>
+    <p class="hint" style="margin-top:12px"><button type="button" class="linkish" id="forget" style="font-weight:500">Forget this device</button> · <button type="button" class="linkish signout" style="font-weight:500">Sign out</button></p>
   </section>
 
   <!-- 4. Opening the wallet with the 12 words (a new device, or recovery) -->
   <section class="gate card" id="gate-words" hidden>
-    <h2>Open your wallet</h2>
-    <p>Type your 12 words, in order, separated by spaces.</p>
+    <h2>Unlock your wallet</h2>
+    <p>You're signed in. On this device, unlock your wallet with your 12 words, in order, separated by spaces.</p>
     <form id="words-form">
       <label for="words-in" class="sr-only">Your 12 words</label>
       <textarea id="words-in" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea>
       <div class="row" style="margin-top:10px"><button class="btn">Open wallet</button></div>
       <p class="err" id="words-err" role="alert"></p>
     </form>
-    <p class="hint">New here? An admin can send you a setup link from the <a href="/admin">admin console</a>.</p>
+    <p class="hint"><button type="button" class="linkish signout" style="font-weight:500">Sign out</button></p>
   </section>
 
   <div id="app" hidden>
@@ -269,8 +301,8 @@
           <button class="btn quiet">Add</button>
         </form>
         <form class="inline" id="invite">
-          <label class="field"><span>Invite someone new</span><input id="invite-name" placeholder="Their name" maxlength="255" required></label>
-          <button class="btn quiet">Invite</button>
+          <div class="field"><span class="label">Invite someone new</span><span class="hint">A sign-up link. Whoever signs up with it becomes your friend.</span></div>
+          <button class="btn quiet">Make a link</button>
         </form>
         <p class="err" id="friend-err" role="alert"></p>
         <div class="made" id="invited" hidden>
@@ -331,7 +363,7 @@
         </div>
       </div>
 
-      <button type="button" class="btn quiet wide" id="lock">Lock wallet</button>
+      <div class="actions" style="margin:0"><button type="button" class="btn quiet" id="lock">Lock</button><button type="button" class="btn quiet signout">Sign out</button></div>
     </section>
 
     <!-- Admin: only for an admin's wallet -->
@@ -345,12 +377,6 @@
           <label class="field"><span>To</span><select id="dep-to"></select></label>
           <label class="field"><span>Sats</span><input id="dep-amount" type="number" min="1" step="1" value="100000" required></label>
           <button class="btn">Add</button>
-        </form>
-      </div>
-      <div class="card">
-        <form class="inline" id="new-person" style="margin:0">
-          <label class="field"><span>Add a person</span><input id="person-name" placeholder="Their name" maxlength="255" required></label>
-          <button class="btn quiet">Add</button>
         </form>
       </div>
       <div class="result" id="admin-result" role="status" hidden></div>
@@ -387,6 +413,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 // and are gone when the tab closes.
 const VAULT = "sats.vault";
 const TAB = "sats.tabWords";
+const SESSION = "sats.session";   // the sign-in token (12 hours); it reads, but cannot spend
 
 let wordlist = null;
 let wallet = null;      // { privateKey, publicKey, entropy, token, accountId, name } while unlocked
@@ -395,7 +422,7 @@ let directory = [];
 let price = null;
 
 // ---- Screens -----------------------------------------------------------------
-const screens = ["gate-setup", "gate-remember", "gate-unlock", "gate-words", "app"];
+const screens = ["gate-auth", "gate-reset", "gate-setup", "gate-remember", "gate-unlock", "gate-words", "app"];
 function show(id) {
   for (const s of screens) $(s).hidden = s !== id;
 }
@@ -428,32 +455,94 @@ async function api(method, path, body, idempotencyKey) {
   if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
   const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => null);
-  if (res.status === 401) lock();   // the 12-hour session ran out
+  if (res.status === 401) signOut();   // the 12-hour session ran out
   return { status: res.status, json };
 }
 
-// Sign in by proving we hold the key: sign a fresh challenge from the server.
-async function signIn(entropy) {
+// ---- Signing in ------------------------------------------------------------------
+// Two steps, like kuentas: the email and password sign in to the server
+// (reading, friends, your name), and the 12 words, kept on this device by a
+// passkey, unlock the key that signs payments.
+let profile = null;     // GET /api/me for the signed-in account
+
+const unjson = async (res) => ({ status: res.status, json: await res.json().catch(() => null) });
+const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(unjson);
+
+async function signedIn(token) {
+  localStorage.setItem(SESSION, token);
+  wallet = { token };
+  const { status, json } = await api("GET", "/api/me");
+  if (status !== 200) return;   // api() has already signed out on a 401
+  profile = json;
+  Object.assign(wallet, { accountId: json.id, name: json.name, admin: json.admin });
+  if (!location.hash.startsWith("#/")) history.replaceState(null, "", "/");
+  unlockStep();
+}
+
+// After signing in: make the words (the first time), or unlock them here.
+async function unlockStep() {
+  if (!profile.public_key) return startSetup();
+  const tabWords = sessionStorage.getItem(TAB);
+  if (tabWords && await unlockWith(Uint8Array.from(tabWords.match(/../g), (h) => parseInt(h, 16)))) return openApp();
+  const v = vault();
+  if (v && v.publicKey === profile.public_key) {
+    $("unlock-title").textContent = `Welcome back, ${profile.name}`;
+    return show("gate-unlock");
+  }
+  show("gate-words");
+}
+
+// The signing key from the words, if they are this account's.
+async function unlockWith(entropy) {
   const mnemonic = await keys.entropyToMnemonic(entropy, wordlist);
   const { privateKey, publicKey } = await keys.keyPairFromMnemonic(mnemonic);
-  const { challenge } = await (await fetch("/api/session/challenge")).json();
-  const signature = await keys.sign(privateKey, keys.messages.signIn(challenge));
-  const res = await fetch("/api/session", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ public_key: publicKey, challenge, signature }),
-  });
-  if (res.status !== 200) return false;
-  const { token, account_id, name } = await res.json();
-  wallet = { privateKey, publicKey, entropy, token, accountId: account_id, name };
+  if (publicKey !== profile.public_key) return false;
+  Object.assign(wallet, { privateKey, publicKey, entropy });
   return true;
 }
+
+$("signin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("signin-err").textContent = "";
+  const { status, json } = await post("/api/session", { email: $("signin-email").value, password: $("signin-password").value });
+  if (status !== 200) return ($("signin-err").textContent = "That email and password don't match an account.");
+  $("signin-password").value = "";
+  signedIn(json.token);
+});
+
+let invite = null;
+$("register-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("register-err").textContent = "";
+  const { status, json } = await post("/api/register", {
+    name: $("reg-name").value.trim(), email: $("reg-email").value, password: $("reg-password").value, invite,
+  });
+  if (status !== 201) {
+    const errs = json?.errors || {};
+    return ($("register-err").textContent = errs.email?.[0] === "has already been taken" ? "There's already an account with that email. Sign in instead."
+      : errs.email ? "That doesn't look like an email address."
+      : errs.password ? "Use at least 8 characters for your password."
+      : errs.detail === "invalid_invite" ? "This invite link has expired. Ask your friend for a new one, or sign up without it."
+      : "Couldn't create the account. Check the fields and try again.");
+  }
+  $("reg-password").value = "";
+  $("auth-invite").hidden = true; invite = null;
+  signedIn(json.token);
+});
+$("to-register").addEventListener("click", () => { $("signin-form").hidden = true; $("register-form").hidden = false; $("reg-name").focus(); });
+$("to-signin").addEventListener("click", () => { $("register-form").hidden = true; $("signin-form").hidden = false; $("signin-email").focus(); });
+
+let resetCode = null;
+$("reset-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { status, json } = await post("/api/password_reset", { code: resetCode, password: $("reset-password").value });
+  if (status === 200) { $("reset-password").value = ""; resetCode = null; history.replaceState(null, "", "/"); return signedIn(json.token); }
+  $("reset-err").textContent = json?.errors?.password ? "Use at least 8 characters." : "This reset link was already used, or it's not valid. Ask an admin for a new one.";
+});
 
 async function openApp() {
   show("app");
   if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/home");
-  // Whether this account is an admin's: then the wallet gets an Admin tab.
-  const { json: profile } = await api("GET", "/api/me");
-  wallet.admin = !!profile?.admin;
   $("admin-tab").hidden = !wallet.admin;
   showTab();
   await loadPrice();
@@ -461,22 +550,38 @@ async function openApp() {
   loadKeys();
 }
 
-function lock() {
-  wallet = null; me = null;
-  sessionStorage.removeItem(TAB);
-  // Clear what the last person saw, the one-time agent key above all.
+// Clears what the last person saw, the one-time agent key above all.
+function clearScreens() {
+  me = null;
   $("mcp-cmd").textContent = ""; $("made").hidden = true; $("result").hidden = true;
   $("invite-url").textContent = ""; $("invited").hidden = true; $("friend-err").textContent = "";
   $("admin-link").textContent = ""; $("admin-link-box").hidden = true; $("admin-result").hidden = true; $("admin-tab").hidden = true;
   $("out-rush").textContent = ""; $("out-storm").textContent = "";
-  start();
 }
 
-// ---- 1. Setup from a link ----------------------------------------------------
-let setupEntropy = null, setupCode = null, checks = [];
+// Lock: forget the key but stay signed in. Unlocking needs the passkey or words.
+function lock() {
+  sessionStorage.removeItem(TAB);
+  if (wallet) { delete wallet.privateKey; delete wallet.entropy; }
+  clearScreens();
+  unlockStep();
+}
 
-async function startSetup(code) {
-  setupCode = code;
+// Sign out: forget the key and the session. The passkey-sealed words stay on
+// this device (useless without the passkey); "Forget this device" removes them.
+function signOut() {
+  localStorage.removeItem(SESSION);
+  sessionStorage.removeItem(TAB);
+  wallet = null; profile = null;
+  clearScreens();
+  start();
+}
+document.querySelectorAll(".signout").forEach((b) => b.addEventListener("click", signOut));
+
+// ---- 1. Make the 12 words, once ------------------------------------------------
+let setupEntropy = null, checks = [];
+
+async function startSetup() {
   setupEntropy = crypto.getRandomValues(new Uint8Array(16));
   const words = (await keys.entropyToMnemonic(setupEntropy, wordlist)).split(" ");
   $("words").innerHTML = words.map((w) => `<li>${w}</li>`).join("");
@@ -500,16 +605,10 @@ $("setup-confirm").addEventListener("submit", async (e) => {
   if (wrong.length) return ($("setup-err").textContent = `Word ${Number(wrong[0].dataset.i) + 1} doesn't match. Check your list.`);
 
   const { publicKey } = await keys.keyPairFromMnemonic(words.join(" "));
-  const res = await fetch("/api/setup", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ setup_code: setupCode, public_key: publicKey }),
-  });
-  if (res.status !== 200) {
-    $("setup-err").textContent = "This setup link was already used, or it is not valid. Ask an admin for a new one.";
-    return;
-  }
-  history.replaceState(null, "", "/");   // the code is used up; drop it from the address bar
-  await signIn(setupEntropy);
+  const { status } = await api("POST", "/api/wallet_key", { public_key: publicKey });
+  if (status !== 200) return ($("setup-err").textContent = "This account already has its words. Unlock with them instead.");
+  profile.public_key = publicKey;
+  await unlockWith(setupEntropy);
   setupEntropy = null;
   offerPasskey();
 });
@@ -535,7 +634,7 @@ $("remember-yes").addEventListener("click", async () => {
       return setTimeout(keepInTab, 2500);
     }
     const sealed = await keys.seal(credentialId, wallet.entropy);
-    localStorage.setItem(VAULT, JSON.stringify({ ...sealed, name: wallet.name, publicKey: wallet.publicKey }));
+    localStorage.setItem(VAULT, JSON.stringify({ ...sealed, publicKey: wallet.publicKey }));
     openApp();
   } catch (err) {
     $("remember-err").textContent = `No passkey was saved (${err.message}). You can try again, or choose Not now.`;
@@ -547,14 +646,14 @@ $("unlock").addEventListener("click", async () => {
   $("unlock-err").textContent = "";
   try {
     const entropy = await keys.unseal(vault());
-    if (await signIn(entropy)) return openApp();
-    $("unlock-err").textContent = "The server doesn't know this wallet any more.";
+    if (await unlockWith(entropy)) return openApp();
+    $("unlock-err").textContent = "These sealed words aren't this account's.";
   } catch (err) {
     $("unlock-err").textContent = `Couldn't unlock (${err.message}).`;
   }
 });
 $("use-words").addEventListener("click", () => show("gate-words"));
-$("forget").addEventListener("click", () => { localStorage.removeItem(VAULT); start(); });
+$("forget").addEventListener("click", () => { localStorage.removeItem(VAULT); unlockStep(); });
 
 // ---- 4. Open with the 12 words -----------------------------------------------
 $("words-form").addEventListener("submit", async (e) => {
@@ -562,7 +661,7 @@ $("words-form").addEventListener("submit", async (e) => {
   $("words-err").textContent = "";
   const entropy = await keys.mnemonicToEntropy($("words-in").value, wordlist);
   if (!entropy) return ($("words-err").textContent = "Those aren't 12 valid words. Check the spelling and the order.");
-  if (!(await signIn(entropy))) return ($("words-err").textContent = "These words don't belong to any wallet here.");
+  if (!(await unlockWith(entropy))) return ($("words-err").textContent = "These aren't this account's words.");
   $("words-in").value = "";
   vault()?.publicKey === wallet.publicKey ? openApp() : offerPasskey();
 });
@@ -665,14 +764,11 @@ $("add-friend").addEventListener("submit", async (e) => {
 $("invite").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("friend-err").textContent = "";
-  const name = $("invite-name").value.trim();
-  const { status, json } = await api("POST", "/api/invites", { name });
-  if (status !== 201) return ($("friend-err").textContent = "Couldn't invite them. Try again.");
-  $("invite-name").value = "";
-  $("invited-label").textContent = `Send this link to ${name}. It sets up their wallet, and works once.`;
-  $("invite-url").textContent = json.setup_url;
+  const { status, json } = await api("POST", "/api/invites");
+  if (status !== 201) return ($("friend-err").textContent = "Couldn't make a link. Try again.");
+  $("invited-label").textContent = "Send this link to them however you like. It's good for a week.";
+  $("invite-url").textContent = json.invite_url;
   $("invited").hidden = false;
-  refresh();
 });
 $("copy-invite").addEventListener("click", () => copyFrom($("copy-invite"), $("invite-url").textContent, "Copy"));
 
@@ -747,11 +843,11 @@ async function loadAdmin() {
   everyone = json.data;
   const external = everyone.find((a) => a.kind === "external");
   const people = everyone.filter((a) => a.kind === "user");
-  $("admin-total").innerHTML = `<strong>${people.length}</strong> people hold <strong>${fmt(-(external?.balance ?? 0))}</strong> sats, all added here.`;
+  $("admin-total").innerHTML = `<strong>${people.length}</strong> people hold <strong>${fmt(Math.abs(external?.balance ?? 0))}</strong> sats, all added here.`;
   $("everyone").innerHTML = people.map((p) => `<li>${avatar(p)}<div class="grow"><div class="what">${esc(p.name)}${p.id === me.id ? " (you)" : ""}</div>
-      <div class="when">${esc(p.tag)} · ${p.set_up ? "set up" : "not set up yet"}</div></div>
+      <div class="when">${esc(p.tag)}${p.set_up ? "" : " · no 12 words yet"}</div></div>
       <div class="bal">${fmt(p.balance)} sats</div>
-      ${p.set_up ? "" : `<button type="button" class="btn quiet" data-link="${p.id}">Setup link</button>`}</li>`).join("");
+      ${p.id === me.id ? "" : `<button type="button" class="btn quiet" data-link="${p.id}">Reset link</button>`}</li>`).join("");
   const keep = $("dep-to").value;
   $("dep-to").innerHTML = people.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.tag)})</option>`).join("");
   if (keep) $("dep-to").value = keep;
@@ -763,11 +859,11 @@ function adminResult(kind, text) {
   $("admin-result").textContent = text;
 }
 
-async function showSetupLink(account) {
-  const { status, json } = await api("POST", `/api/accounts/${account.id}/setup_code`);
-  if (status !== 201) return adminResult("bad", `${account.name} has already set up their wallet.`);
-  $("admin-link-label").textContent = `Setup link for ${account.name}. It works once; making a new one cancels this one.`;
-  $("admin-link").textContent = `${location.origin}/#setup=${json.setup_code}`;
+async function showResetLink(account) {
+  const { status, json } = await api("POST", `/api/accounts/${account.id}/reset_code`);
+  if (status !== 201) return adminResult("bad", "Couldn't make a reset link.");
+  $("admin-link-label").textContent = `Password reset link for ${account.name}. It works once; making a new one cancels this one. Their sats still need their own words or passkey.`;
+  $("admin-link").textContent = json.reset_url;
   $("admin-link-box").hidden = false;
 }
 
@@ -786,19 +882,9 @@ $("deposit").addEventListener("submit", async (e) => {
   loadAdmin(); refresh();
 });
 
-$("new-person").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const { status, json } = await api("POST", "/api/accounts", { name: $("person-name").value.trim() });
-  if (status !== 201) return adminResult("bad", "Give the person a name.");
-  $("person-name").value = "";
-  adminResult("good", `Added ${json.name} (${json.tag}). Send them the link below.`);
-  await showSetupLink(json);
-  loadAdmin();
-});
-
 $("everyone").addEventListener("click", (e) => {
   const id = Number(e.target.dataset.link);
-  if (id) showSetupLink(everyone.find((a) => a.id === id));
+  if (id) showResetLink(everyone.find((a) => a.id === id));
 });
 $("copy-admin-link").addEventListener("click", () => copyFrom($("copy-admin-link"), $("admin-link").textContent, "Copy"));
 
@@ -867,15 +953,23 @@ $("copy-cmd").addEventListener("click", async () => {
 
 // ---- Start ---------------------------------------------------------------------
 async function start() {
-  const setup = new URLSearchParams(location.hash.slice(1)).get("setup");
-  if (setup) return startSetup(setup);
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (params.get("reset")) { resetCode = params.get("reset"); return show("gate-reset"); }
 
-  const tabWords = sessionStorage.getItem(TAB);
-  if (tabWords && await signIn(Uint8Array.from(tabWords.match(/../g), (h) => parseInt(h, 16)))) return openApp();
+  const token = localStorage.getItem(SESSION);
+  if (token) return signedIn(token);
 
-  const v = vault();
-  if (v) { $("unlock-title").textContent = `Welcome back, ${v.name}`; return show("gate-unlock"); }
-  show("gate-words");
+  // A friend's invite opens straight on "Create your account".
+  invite = params.get("join");
+  if (invite) {
+    const res = await fetch(`/api/invites/${encodeURIComponent(invite)}`);
+    if (res.ok) {
+      $("auth-invite").textContent = `${(await res.json()).name} invited you. Create your account and you'll start as friends.`;
+      $("auth-invite").hidden = false;
+      $("signin-form").hidden = true; $("register-form").hidden = false;
+    } else invite = null;
+  }
+  show("gate-auth");
 }
 
 wordlist = await keys.loadWordlist();

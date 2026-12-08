@@ -3,22 +3,6 @@ defmodule SatsLedgerWeb.AccountControllerTest do
 
   import SatsLedger.LedgerFixtures
 
-  describe "POST /api/accounts" do
-    test "creates a user account with a zero balance", %{conn: conn} do
-      conn = post(conn, ~p"/api/accounts", %{name: "alice", kind: "external"})
-
-      assert %{"id" => id, "name" => "alice", "kind" => "user", "balance" => 0, "set_up" => false} =
-               json_response(conn, 201)
-
-      assert is_integer(id)
-    end
-
-    test "returns 422 with field errors without a name", %{conn: conn} do
-      conn = post(conn, ~p"/api/accounts", %{})
-      assert %{"errors" => %{"name" => ["can't be blank"]}} = json_response(conn, 422)
-    end
-  end
-
   describe "GET /api/accounts" do
     test "lists every account with its balance, including ones with no entries", %{conn: conn} do
       external = external_account_fixture()

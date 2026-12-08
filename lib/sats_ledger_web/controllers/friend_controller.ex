@@ -17,14 +17,12 @@ defmodule SatsLedgerWeb.FriendController do
     with {:ok, id} <- own_account(conn),
          {:ok, account} <- Ledger.get_account(id) do
       admin? = Auth.authorize_admin(conn.assigns.principal) == :ok
+      public_key = account.public_key && Base.url_encode64(account.public_key, padding: false)
 
       json(
         conn,
-        Map.put(
-          AccountJSON.show(%{account: account, balance: Ledger.balance(id)}),
-          :admin,
-          admin?
-        )
+        AccountJSON.show(%{account: account, balance: Ledger.balance(id)})
+        |> Map.merge(%{admin: admin?, email: account.email, public_key: public_key})
       )
     end
   end
@@ -46,22 +44,14 @@ defmodule SatsLedgerWeb.FriendController do
     end
   end
 
-  # Body: {"name": "Ana"}. Makes Ana's account as a friend and replies with
-  # the link she opens to set up her wallet. The code is in this response
-  # only; the server keeps just its hash.
-  def invite(conn, params) do
-    with {:ok, id} <- own_account(conn),
-         {:ok, account, code} <- Friends.invite(id, Map.take(params, ["name"])) do
-      account_json = Map.delete(AccountJSON.show(%{account: account, balance: nil}), :balance)
-
-      conn
-      |> put_status(:created)
-      |> json(%{account: account_json, setup_code: code, setup_url: setup_url(code)})
+  # A link to send someone who has no account yet. Whoever signs up with it
+  # starts as the inviter's friend. Nothing is created, and no email is sent:
+  # the person shares the link however they like.
+  def invite(conn, _params) do
+    with {:ok, id} <- own_account(conn) do
+      conn |> put_status(:created) |> json(%{invite_url: SatsLedgerWeb.Session.invite_url(id)})
     end
   end
-
-  @doc "The link a new person opens to set up their wallet."
-  def setup_url(code), do: SatsLedgerWeb.Endpoint.url() <> "/#setup=" <> code
 
   defp own_account(conn) do
     case Auth.account_id(conn.assigns.principal) do

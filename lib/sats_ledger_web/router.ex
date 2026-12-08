@@ -31,17 +31,19 @@ defmodule SatsLedgerWeb.Router do
     pipe_through :api
 
     get "/price", PriceController, :show
-    get "/session/challenge", SessionController, :challenge
+    post "/register", SessionController, :register
     post "/session", SessionController, :create
-    post "/setup", SessionController, :set_up
+    post "/password_reset", SessionController, :reset_password
+    get "/invites/:token", SessionController, :invite_info
   end
 
   scope "/api", SatsLedgerWeb do
     pipe_through [:api, :authenticated]
 
-    resources "/accounts", AccountController, only: [:index, :create, :show]
+    resources "/accounts", AccountController, only: [:index, :show]
     get "/accounts/:id/entries", EntryController, :index
-    post "/accounts/:account_id/setup_code", AccountController, :setup_code
+    post "/accounts/:account_id/reset_code", AccountController, :reset_code
+    post "/wallet_key", SessionController, :wallet_key
     get "/transfers", TransferController, :index
     post "/transfers", TransferController, :create
     resources "/agent_keys", AgentKeyController, only: [:index, :create, :delete]

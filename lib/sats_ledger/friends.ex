@@ -6,15 +6,15 @@ defmodule SatsLedger.Friends do
 
     * add someone by their tag (such as `ana#4821`), which they share with
       you, the way you would share a phone number;
-    * invite someone new: that makes their account, with a setup link for
-      them, and the two of you start as friends.
+    * invite someone new: they sign up with your invite link and start as
+      your friend.
 
   A friendship is mutual, and is stored as one row per direction so that
   "my friends" is a single indexed lookup.
   """
   import Ecto.Query
 
-  alias SatsLedger.{Auth, Ledger, Repo}
+  alias SatsLedger.Repo
   alias SatsLedger.Friends.Friendship
   alias SatsLedger.Ledger.Account
 
@@ -56,27 +56,6 @@ defmodule SatsLedger.Friends do
   end
 
   def add_by_tag(_account_id, _tag), do: {:error, :not_found}
-
-  @doc """
-  Creates an account for someone new, named `name`, as the inviter's friend,
-  and returns it with the one-time setup code for their wallet. All of it
-  happens in one transaction: there is never an account without its friend.
-  """
-  @spec invite(integer(), map()) ::
-          {:ok, Account.t(), String.t()} | {:error, Ecto.Changeset.t()}
-  def invite(inviter_id, attrs) do
-    Repo.transact(fn ->
-      with {:ok, account} <- Ledger.create_account(attrs),
-           {:ok, _} <- befriend(inviter_id, account.id),
-           {:ok, code} <- Auth.new_setup_code(account.id) do
-        {:ok, {account, code}}
-      end
-    end)
-    |> case do
-      {:ok, {account, code}} -> {:ok, account, code}
-      error -> error
-    end
-  end
 
   @doc "Writes both directions of a friendship. Already friends is not an error."
   @spec befriend(integer(), integer()) :: {:ok, :friends}

@@ -22,12 +22,13 @@ defmodule SatsLedger.Ledger do
   Creates a user account. See `Account.changeset/2` for why `kind` cannot be
   chosen here.
   """
-  @spec create_account(map()) :: {:ok, Account.t()} | {:error, Ecto.Changeset.t()}
-  def create_account(attrs, tries \\ 5) do
-    case %Account{} |> Account.changeset(attrs) |> Repo.insert() do
+  @spec create_account(map(), (Account.t(), map() -> Ecto.Changeset.t())) ::
+          {:ok, Account.t()} | {:error, Ecto.Changeset.t()}
+  def create_account(attrs, changeset \\ &Account.changeset/2, tries \\ 5) do
+    case %Account{} |> changeset.(attrs) |> Repo.insert() do
       # The random part of the tag was taken: draw again.
       {:error, %Ecto.Changeset{errors: [tag: _]}} when tries > 1 ->
-        create_account(attrs, tries - 1)
+        create_account(attrs, changeset, tries - 1)
 
       result ->
         result

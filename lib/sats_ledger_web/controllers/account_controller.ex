@@ -33,17 +33,6 @@ defmodule SatsLedgerWeb.AccountController do
     render(conn, :index, accounts: accounts)
   end
 
-  # Creating accounts is for admins only. The person then sets up their wallet
-  # with a setup code (see setup_code/2).
-  def create(conn, params) do
-    with :ok <- Auth.authorize_admin(conn.assigns.principal),
-         {:ok, account} <- Ledger.create_account(params) do
-      conn
-      |> put_status(:created)
-      |> render(:show, account: account, balance: 0)
-    end
-  end
-
   def show(conn, %{"id" => id}) do
     with :ok <- Auth.authorize_read(conn.assigns.principal, id),
          {:ok, account} <- Ledger.get_account(id) do
@@ -51,12 +40,13 @@ defmodule SatsLedgerWeb.AccountController do
     end
   end
 
-  # A one-time code the admin sends the person so they can set up their
-  # wallet. Refused once the account has a key: no one can take it over.
-  def setup_code(conn, %{"account_id" => id}) do
+  # A one-time link for a person who forgot their password (no email is
+  # sent: the admin hands it over). It changes only the password; their sats
+  # still need their 12 words or passkey.
+  def reset_code(conn, %{"account_id" => id}) do
     with :ok <- Auth.authorize_admin(conn.assigns.principal),
-         {:ok, code} <- Auth.new_setup_code(id) do
-      conn |> put_status(:created) |> json(%{setup_code: code})
+         {:ok, code} <- Auth.new_reset_code(id) do
+      conn |> put_status(:created) |> json(%{reset_url: SatsLedgerWeb.Session.reset_url(code)})
     end
   end
 end

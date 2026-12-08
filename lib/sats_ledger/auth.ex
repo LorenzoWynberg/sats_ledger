@@ -55,45 +55,49 @@ defmodule SatsLedger.Auth do
   @spec revoke_key(integer()) :: :ok | {:error, :not_found}
   def revoke_key(id), do: revoke(from(k in ApiKey, where: k.id == ^id))
 
-  # ---- Setting up an account ------------------------------------------------
+  # ---- Signing up and signing in ---------------------------------------------
 
   @doc """
-  A one-time code that lets the account's owner register their public key.
-  Only for an account that has none yet: once set up, no one, admins
-  included, can swap in another key, because that would hand them the
-  account. A new code replaces any earlier one.
+  Creates an account from a sign-up: name, email and password. With
+  `inviter_id` (from a friend's invite link) the two start as friends. The
+  account has no wallet key yet: the person makes their 12 words next.
   """
-  @spec new_setup_code(integer()) :: {:ok, String.t()} | {:error, :not_found | :already_set_up}
-  def new_setup_code(account_id) do
-    with {:ok, account} <- Ledger.get_account(account_id),
-         :ok <- check_unclaimed(account) do
-      code = new_token("")
-      account |> Ecto.Changeset.change(setup_code_hash: hash(code)) |> Repo.update!()
-      {:ok, code}
-    end
+  @spec register(map(), integer() | nil) :: {:ok, Account.t()} | {:error, Ecto.Changeset.t()}
+  def register(attrs, inviter_id \\ nil) do
+    Repo.transact(fn ->
+      with {:ok, account} <- Ledger.create_account(attrs, &Account.registration_changeset/2) do
+        if inviter_id, do: SatsLedger.Friends.befriend(inviter_id, account.id)
+        {:ok, account}
+      end
+    end)
   end
 
-  defp check_unclaimed(%Account{kind: "user", public_key: nil}), do: :ok
-  defp check_unclaimed(%Account{kind: "user"}), do: {:error, :already_set_up}
-  defp check_unclaimed(%Account{}), do: {:error, :not_found}
+  @doc "The account for an email and password, or `:unauthorized` either way it fails."
+  @spec sign_in(term(), term()) :: {:ok, Account.t()} | {:error, :unauthorized}
+  def sign_in(email, password) when is_binary(email) and is_binary(password) do
+    account = Repo.get_by(Account, email: email |> String.trim() |> String.downcase())
+
+    if SatsLedger.Password.valid?(password, account && account.password_hash),
+      do: {:ok, account},
+      else: {:error, :unauthorized}
+  end
+
+  def sign_in(_email, _password), do: {:error, :unauthorized}
 
   @doc """
-  Registers `public_key` for the account the setup code belongs to, and uses
-  up the code. The update only matches an account still without a key, so two
-  wallets racing with the same code cannot both win.
+  Registers the public key made from the person's 12 words. Only once: the
+  update matches only an account still without a key, so once it has one,
+  no one (admins included, and anyone who learns the password) can swap it.
   """
-  @spec set_up(String.t(), binary()) ::
-          {:ok, Account.t()} | {:error, :invalid_setup_code | :key_in_use}
-  def set_up(code, <<_::256>> = public_key) when is_binary(code) do
-    query =
-      from a in Account,
-        where: a.setup_code_hash == ^hash(code) and is_nil(a.public_key),
-        select: a
+  @spec set_wallet_key(integer(), binary()) ::
+          {:ok, Account.t()} | {:error, :already_set_up | :key_in_use | :invalid_signature}
+  def set_wallet_key(account_id, <<_::256>> = public_key) do
+    query = from a in Account, where: a.id == ^account_id and is_nil(a.public_key), select: a
 
     try do
-      case Repo.update_all(query, set: [public_key: public_key, setup_code_hash: nil]) do
+      case Repo.update_all(query, set: [public_key: public_key]) do
         {1, [account]} -> {:ok, account}
-        {0, _} -> {:error, :invalid_setup_code}
+        {0, _} -> {:error, :already_set_up}
       end
     rescue
       # The unique index: these words already belong to another account.
@@ -104,18 +108,46 @@ defmodule SatsLedger.Auth do
     end
   end
 
-  def set_up(_code, _public_key), do: {:error, :invalid_setup_code}
+  def set_wallet_key(_account_id, _public_key), do: {:error, :invalid_signature}
 
-  @doc "The account a public key belongs to, for signing in."
-  @spec account_for_key(binary()) :: {:ok, Account.t()} | {:error, :unauthorized}
-  def account_for_key(<<_::256>> = public_key) do
-    case Repo.get_by(Account, public_key: public_key) do
-      %Account{} = account -> {:ok, account}
-      nil -> {:error, :unauthorized}
+  # ---- Forgotten passwords ------------------------------------------------------
+
+  @doc """
+  A one-time code to set a new password, made by an admin and handed to the
+  person (no email is sent). A new code replaces any earlier one. It changes
+  only the password: the wallet key, and so the sats, still need the
+  person's 12 words or passkey, so an admin cannot use it to spend for them.
+  """
+  @spec new_reset_code(term()) :: {:ok, String.t()} | {:error, :not_found}
+  def new_reset_code(account_id) do
+    case Ledger.get_account(account_id) do
+      {:ok, %Account{kind: "user"} = account} ->
+        code = new_token("")
+        account |> Ecto.Changeset.change(reset_code_hash: hash(code)) |> Repo.update!()
+        {:ok, code}
+
+      _ ->
+        {:error, :not_found}
     end
   end
 
-  def account_for_key(_public_key), do: {:error, :unauthorized}
+  @doc "Sets a new password with a reset code, and uses the code up."
+  @spec reset_password(term(), map()) ::
+          {:ok, Account.t()} | {:error, :invalid_reset_code | Ecto.Changeset.t()}
+  def reset_password(code, attrs) when is_binary(code) do
+    case Repo.get_by(Account, reset_code_hash: hash(code)) do
+      nil ->
+        {:error, :invalid_reset_code}
+
+      account ->
+        account
+        |> Account.password_changeset(attrs)
+        |> Ecto.Changeset.put_change(:reset_code_hash, nil)
+        |> Repo.update()
+    end
+  end
+
+  def reset_password(_code, _attrs), do: {:error, :invalid_reset_code}
 
   # ---- Agent keys -----------------------------------------------------------
 
@@ -244,10 +276,12 @@ defmodule SatsLedger.Auth do
 
   def authorize_signed_deposit(_principal, _attrs, _key, _sig), do: {:error, :forbidden}
 
-  @doc "Grants or takes away admin rights, by the account's tag (`mix sats.admin`)."
+  @doc "Grants or takes away admin rights, by email or tag (`mix sats.admin`)."
   @spec set_admin(String.t(), boolean()) :: {:ok, Account.t()} | {:error, :not_found}
-  def set_admin(tag, admin?) do
-    case Repo.get_by(Account, tag: String.downcase(tag), kind: "user") do
+  def set_admin(email_or_tag, admin?) do
+    key = if String.contains?(email_or_tag, "@"), do: :email, else: :tag
+
+    case Repo.get_by(Account, [{key, String.downcase(email_or_tag)}, kind: "user"]) do
       nil -> {:error, :not_found}
       account -> {:ok, account |> Ecto.Changeset.change(admin: admin?) |> Repo.update!()}
     end

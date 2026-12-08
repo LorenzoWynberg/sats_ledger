@@ -60,3 +60,7 @@ config :phoenix,
 # Route PriceServer's HTTP through Req.Test stubs so no test reaches Coinbase.
 config :sats_ledger, SatsLedger.PriceServer,
   req_options: [plug: {Req.Test, SatsLedger.PriceServer}]
+
+# Password hashing is deliberately slow; tests hash many passwords, so they
+# use a single PBKDF2 round. Never set this outside tests.
+config :sats_ledger, :password_rounds, 1
