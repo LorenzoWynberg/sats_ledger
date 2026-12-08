@@ -228,6 +228,7 @@
         <span class="label" id="to-label">To</span>
         <div class="pick" id="pick" role="radiogroup" aria-labelledby="to-label"></div>
         <input type="hidden" id="to">
+        <p class="hint" id="to-note"></p>
       </div>
       <div class="field">
         <label class="label" for="amount">Amount</label>
@@ -554,16 +555,26 @@ function render(accounts) {
 }
 
 // Who to pay: one round button per friend.
+// Paying someone who hasn't set up yet is allowed: the sats sit in their
+// account until they open their wallet, like money sent to a new phone number.
+function noteRecipient() {
+  const f = directory.find((a) => String(a.id) === $("to").value);
+  $("to-note").textContent = f && !f.set_up
+    ? `${f.name} hasn't set up their wallet yet. You can still pay: the sats wait in their account until they do.` : "";
+}
+
 function renderPick(friends) {
   $("pick").innerHTML = friends.length
     ? friends.map((f) => `<button type="button" role="radio" aria-checked="${String(f.id) === $("to").value}" data-id="${f.id}">${avatar(f)}${esc(f.name)}</button>`).join("")
     : `<p class="none">No friends yet. <a href="#/friends">Add one</a> to pay them.</p>`;
+  noteRecipient();
 }
 $("pick").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-id]");
   if (!b) return;
   $("to").value = b.dataset.id;
   $("pick").querySelectorAll("button").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+  noteRecipient();
 });
 
 // ---- You and your friends ------------------------------------------------------
@@ -572,7 +583,7 @@ function renderPeople(friends) {
   $("my-tag").textContent = me.tag;
   $("my-tag-2").textContent = me.tag;
   $("friends").innerHTML = friends.length
-    ? friends.map((f) => `<li>${avatar(f)}<div class="grow"><div class="what">${esc(f.name)}</div><div class="when">${esc(f.tag)}${f.set_up ? "" : " · invited, not set up yet"}</div></div>
+    ? friends.map((f) => `<li>${avatar(f)}<div class="grow"><div class="what">${esc(f.name)}</div><div class="when">${esc(f.tag)}${f.set_up ? "" : " · hasn't set up their wallet yet"}</div></div>
         <button type="button" class="btn quiet" data-pay="${f.id}">Pay</button></li>`).join("")
     : `<li><span class="empty">No friends yet. Add someone by their tag, or invite someone new.</span></li>`;
 }
