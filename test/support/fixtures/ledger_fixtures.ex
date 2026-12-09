@@ -85,6 +85,16 @@ defmodule SatsLedger.LedgerFixtures do
     {token, key}
   end
 
+  @doc """
+  An agent key for `account` that may also pay over Lightning, up to
+  `lightning_daily_limit` sats a day. The Lightning limit is set on the row
+  directly rather than signed. Returns the key.
+  """
+  def lightning_key_fixture(%Account{} = account, lightning_daily_limit \\ 100_000) do
+    {_token, key} = agent_key_fixture(account)
+    key |> Ecto.Changeset.change(lightning_daily_limit: lightning_daily_limit) |> Repo.update!()
+  end
+
   @doc "Makes every pair of the given accounts friends, so they can pay each other."
   def make_friends(accounts) do
     for a <- accounts, b <- accounts, a.id < b.id, do: SatsLedger.Friends.befriend(a.id, b.id)
