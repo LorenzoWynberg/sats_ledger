@@ -7,7 +7,8 @@ defmodule SatsLedgerWeb.AccessTest do
 
   import SatsLedger.LedgerFixtures
 
-  alias SatsLedger.{Auth, Ledger, Signing}
+  alias SatsLedger.{Auth, Ledger, Repo, Signing}
+  alias SatsLedger.Auth.ApiKey
 
   setup %{conn: admin} do
     external = external_account_fixture()
@@ -212,10 +213,58 @@ defmodule SatsLedgerWeb.AccessTest do
   end
 
   describe "agent keys" do
-    defp grant(account, name, limit) do
+    # `lightning` is the Lightning limit the owner signs; nil leaves it out of the request.
+    defp grant(account, name, limit, lightning \\ nil) do
       nonce = b64(:crypto.strong_rand_bytes(16))
-      sig = sign(account.id, Signing.grant_message(account.id, name, limit, nonce))
-      %{name: name, daily_limit: limit, nonce: nonce, signature: b64(sig)}
+      message = Signing.grant_message(account.id, name, limit, lightning || 0, nonce)
+
+      body = %{
+        name: name,
+        daily_limit: limit,
+        nonce: nonce,
+        signature: b64(sign(account.id, message))
+      }
+
+      if lightning, do: Map.put(body, :lightning_daily_limit, lightning), else: body
+    end
+
+    test "the grant text is exactly what the wallet's keys.js signs" do
+      assert Signing.grant_message(7, "claude", 500, 0, "n0nce") ==
+               "sats_ledger agent grant v2\naccount:7\nname:claude\ndaily_limit:500\n" <>
+                 "lightning_daily_limit:0\nnonce:n0nce"
+    end
+
+    test "a signed Lightning limit is stored and shown; none means no Lightning", ctx do
+      conn = post(ctx.alice_conn, ~p"/api/agent_keys", grant(ctx.alice, "claude", 500, 500))
+      assert %{"id" => id, "lightning_daily_limit" => 500} = json_response(conn, 201)
+      assert Repo.get!(ApiKey, id).lightning_daily_limit == 500
+
+      conn = post(ctx.alice_conn, ~p"/api/agent_keys", grant(ctx.alice, "plain", 500))
+      assert %{"id" => id, "lightning_daily_limit" => nil} = json_response(conn, 201)
+      assert Repo.get!(ApiKey, id).lightning_daily_limit == nil
+
+      # A signed 0 is the same as none.
+      conn = post(ctx.alice_conn, ~p"/api/agent_keys", grant(ctx.alice, "zero", 500, 0))
+      assert %{"lightning_daily_limit" => nil} = json_response(conn, 201)
+
+      %{"data" => keys} = json_response(get(ctx.alice_conn, ~p"/api/agent_keys"), 200)
+      assert [nil, nil, 500] == Enum.map(keys, & &1["lightning_daily_limit"])
+    end
+
+    test "a Lightning limit the owner did not sign is refused", ctx do
+      raised = %{grant(ctx.alice, "claude", 500, 500) | lightning_daily_limit: 5_000}
+      conn = post(ctx.alice_conn, ~p"/api/agent_keys", raised)
+      assert %{"errors" => %{"detail" => "invalid_signature"}} = json_response(conn, 422)
+
+      # Added to a grant signed without Lightning: also not what the owner signed.
+      added = Map.put(grant(ctx.alice, "claude", 500), :lightning_daily_limit, 500)
+      assert json_response(post(ctx.alice_conn, ~p"/api/agent_keys", added), 422)
+
+      negative = Map.put(grant(ctx.alice, "claude", 500), :lightning_daily_limit, -1)
+      conn = post(ctx.alice_conn, ~p"/api/agent_keys", negative)
+      assert %{"errors" => %{"detail" => "invalid_grant"}} = json_response(conn, 422)
+
+      assert Auth.list_agent_keys(ctx.alice.id) == []
     end
 
     test "the owner's wallet creates one with a signed limit; the agent spends within it", ctx do

@@ -69,17 +69,24 @@ defmodule SatsLedger.LedgerFixtures do
     transfer
   end
 
-  @doc "An agent key for `account`, granted with the owner's signature. Returns `{token, key}`."
-  def agent_key_fixture(%Account{id: id}, daily_limit \\ 1_000_000) do
+  @doc """
+  An agent key for `account`, granted with the owner's signature. Returns
+  `{token, key}`. With `lightning_daily_limit` the grant also lets it pay
+  over Lightning.
+  """
+  def agent_key_fixture(%Account{id: id}, daily_limit \\ 1_000_000, lightning_daily_limit \\ nil) do
     nonce = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
-    signature = sign(id, Signing.grant_message(id, "test agent", daily_limit, nonce))
+
+    message =
+      Signing.grant_message(id, "test agent", daily_limit, lightning_daily_limit || 0, nonce)
 
     {:ok, token, key} =
       Auth.create_agent_key(id, %{
         name: "test agent",
         daily_limit: daily_limit,
+        lightning_daily_limit: lightning_daily_limit,
         nonce: nonce,
-        signature: signature
+        signature: sign(id, message)
       })
 
     {token, key}

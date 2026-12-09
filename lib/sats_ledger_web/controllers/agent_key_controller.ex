@@ -23,6 +23,8 @@ defmodule SatsLedgerWeb.AgentKeyController do
          grant = %{
            name: params["name"],
            daily_limit: params["daily_limit"],
+           # Optional: absent (nil) means the agent may not pay over Lightning.
+           lightning_daily_limit: params["lightning_daily_limit"],
            nonce: params["nonce"],
            signature: sig
          },
@@ -49,6 +51,12 @@ defmodule SatsLedgerWeb.AgentKeyController do
   end
 
   defp render_key(key) do
-    %{id: key.id, name: key.name, daily_limit: key.daily_limit, inserted_at: key.inserted_at}
+    %{
+      id: key.id,
+      name: key.name,
+      daily_limit: key.daily_limit,
+      lightning_daily_limit: key.lightning_daily_limit,
+      inserted_at: key.inserted_at
+    }
   end
 end

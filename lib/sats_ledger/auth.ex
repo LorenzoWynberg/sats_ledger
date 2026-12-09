@@ -153,36 +153,51 @@ defmodule SatsLedger.Auth do
 
   @doc """
   Creates an agent key for `account_id`, if `signature` is the account
-  owner's signature of the grant (`Signing.grant_message/4`). The server
+  owner's signature of the grant (`Signing.grant_message/5`). The server
   cannot make that signature, so it cannot hand an agent anyone's account.
+
+  `lightning_daily_limit` is optional: absent or `0` means the agent may not
+  pay over Lightning (the grant then signs `0`, and the key stores `nil`).
   """
   @spec create_agent_key(integer(), map()) ::
           {:ok, String.t(), ApiKey.t()} | {:error, :invalid_signature | :invalid_grant}
-  def create_agent_key(account_id, %{name: name, daily_limit: limit, nonce: nonce, signature: sig})
+  def create_agent_key(
+        account_id,
+        %{name: name, daily_limit: limit, nonce: nonce, signature: sig} = grant
+      )
       when is_binary(name) and name != "" and byte_size(name) <= 255 and is_integer(limit) and
              limit > 0 and is_binary(nonce) and byte_size(nonce) in 16..64 do
-    {:ok, account} = Ledger.get_account(account_id)
-    message = Signing.grant_message(account_id, name, limit, nonce)
+    with {:ok, lightning_limit} <- lightning_limit(grant[:lightning_daily_limit]) do
+      {:ok, account} = Ledger.get_account(account_id)
+      message = Signing.grant_message(account_id, name, limit, lightning_limit, nonce)
 
-    if Signing.valid?(message, sig, account.public_key) do
-      token = new_token("sk_")
+      if Signing.valid?(message, sig, account.public_key) do
+        token = new_token("sk_")
 
-      key =
-        Repo.insert!(%ApiKey{
-          name: name,
-          account_id: account_id,
-          daily_limit: limit,
-          grant_signature: sig,
-          token_hash: hash(token)
-        })
+        key =
+          Repo.insert!(%ApiKey{
+            name: name,
+            account_id: account_id,
+            daily_limit: limit,
+            # The database allows only nil or a positive limit.
+            lightning_daily_limit: if(lightning_limit > 0, do: lightning_limit),
+            grant_signature: sig,
+            token_hash: hash(token)
+          })
 
-      {:ok, token, key}
-    else
-      {:error, :invalid_signature}
+        {:ok, token, key}
+      else
+        {:error, :invalid_signature}
+      end
     end
   end
 
   def create_agent_key(_account_id, _grant), do: {:error, :invalid_grant}
+
+  # The Lightning limit as the grant signs it: absent means 0 (no Lightning).
+  defp lightning_limit(nil), do: {:ok, 0}
+  defp lightning_limit(limit) when is_integer(limit) and limit >= 0, do: {:ok, limit}
+  defp lightning_limit(_limit), do: {:error, :invalid_grant}
 
   @doc "The account's live agent keys, newest first."
   @spec list_agent_keys(integer()) :: [ApiKey.t()]

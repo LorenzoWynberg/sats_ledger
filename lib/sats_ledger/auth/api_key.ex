@@ -8,11 +8,11 @@ defmodule SatsLedger.Auth.ApiKey do
   A key with an `account_id` is an agent key, made by that account's owner in
   their wallet: it sees that account and may send from it, at most
   `daily_limit` sats per UTC day. `grant_signature` is the owner's signature
-  over that grant (see `SatsLedger.Signing.grant_message/4`).
+  over that grant (see `SatsLedger.Signing.grant_message/5`).
 
   An agent key may also pay over Lightning, at most `lightning_daily_limit`
   sats per UTC day, counted apart from `daily_limit`. `nil` means it may not
-  pay over Lightning at all.
+  pay over Lightning at all. The owner signs that limit in the same grant.
   """
   use Ecto.Schema
 
