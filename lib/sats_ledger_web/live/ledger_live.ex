@@ -9,6 +9,12 @@ defmodule SatsLedgerWeb.LedgerLive do
   to the ledger's "ledger" topic, so a payment made anywhere (the wallet,
   curl, an agent) shows up here at once, with no polling.
 
+  It also subscribes to the "lightning" topic, where `SatsLedger.Lightning`
+  announces every change to a Lightning payment (pending, then succeeded or
+  failed). The Lightning panel keeps the latest payments in its assigns and
+  swaps in the new version of a row when one arrives, so a payment goes from
+  pending to succeeded on screen without a reload.
+
   The filters live in the URL (`/ledger?account=5&type=payment&q=ana`), so
   a filtered view survives a reload and can be shared. Changing one
   "patches" the URL: LiveView updates the address bar and calls
@@ -16,12 +22,15 @@ defmodule SatsLedgerWeb.LedgerLive do
   """
   use SatsLedgerWeb, :live_view
 
-  alias SatsLedger.{Auth, Ledger}
+  alias SatsLedger.{Auth, Ledger, Lightning}
   alias SatsLedgerWeb.Session
 
   # The filters, all off. A module attribute is a compile-time constant, and
   # must be defined above its first use.
   @no_filters %{"q" => "", "account" => "", "type" => ""}
+
+  # How many Lightning payments the panel shows.
+  @lightning_rows 20
 
   # The page is rendered twice: once as plain HTML for the first request,
   # then again once the websocket connects (`connected?/1`). Only the
@@ -35,7 +44,10 @@ defmodule SatsLedgerWeb.LedgerLive do
         filters: @no_filters,
         filtered?: false,
         flash_ids: MapSet.new(),
-        newest_id: 0
+        newest_id: 0,
+        payments: [],
+        key_names: %{},
+        flash_payment_id: nil
       )
 
     if connected?(socket) do
@@ -43,7 +55,8 @@ defmodule SatsLedgerWeb.LedgerLive do
         # handle_params/3 runs right after mount/3 and does the first load.
         :ok ->
           Ledger.subscribe()
-          {:ok, assign(socket, state: :live)}
+          Lightning.subscribe()
+          {:ok, socket |> assign(state: :live) |> load_payments()}
 
         {:error, state} ->
           {:ok, assign(socket, state: state)}
@@ -110,6 +123,23 @@ defmodule SatsLedgerWeb.LedgerLive do
     {:noreply, socket |> load() |> assign(flash_ids: touched)}
   end
 
+  # A Lightning payment changed (it is sent after the change commits). The
+  # message carries the whole row, so the panel is updated from it without
+  # asking the database, except for a key name it has not seen yet.
+  def handle_info({:lightning_payment, payment}, socket) do
+    payments =
+      [payment | Enum.reject(socket.assigns.payments, &(&1.id == payment.id))]
+      # Ids only grow, so the highest id is the newest payment. Sorting puts a
+      # row whose status changed back in its place instead of on top.
+      |> Enum.sort_by(& &1.id, :desc)
+      |> Enum.take(@lightning_rows)
+
+    {:noreply,
+     socket
+     |> assign(payments: payments, flash_payment_id: payment.id)
+     |> assign_key_names()}
+  end
+
   defp drain_transfers do
     receive do
       {:transfer, transfer} -> [transfer | drain_transfers()]
@@ -135,11 +165,36 @@ defmodule SatsLedgerWeb.LedgerLive do
       # account's balance, negated. The total of every entry must be 0.
       held: for({%{kind: "user"}, balance} <- accounts, reduce: 0, do: (sum -> sum + balance)),
       people: Enum.count(accounts, fn {account, _balance} -> account.kind == "user" end),
+      # nil until the seeds have made the lightning account.
+      lightning_balance:
+        Enum.find_value(accounts, fn {account, balance} ->
+          account.kind == "lightning" && balance
+        end),
       total: Ledger.entries_total(),
       # Transfers newer than the newest one already shown get highlighted.
       new_after: socket.assigns.newest_id,
       newest_id: Enum.max([socket.assigns.newest_id | Enum.map(transfers, & &1.id)])
     )
+  end
+
+  defp load_payments(socket) do
+    socket
+    |> assign(payments: Lightning.recent(@lightning_rows), flash_payment_id: nil)
+    |> assign_key_names()
+  end
+
+  # The panel names the agent key that paid; a payment row only has its id.
+  defp assign_key_names(socket) do
+    known = socket.assigns.key_names
+
+    missing =
+      for p <- socket.assigns.payments, not Map.has_key?(known, p.api_key_id), do: p.api_key_id
+
+    if missing == [] do
+      socket
+    else
+      assign(socket, key_names: Map.merge(known, Auth.key_names(Enum.uniq(missing))))
+    end
   end
 
   defp transfer_filters(filters) do
@@ -149,6 +204,7 @@ defmodule SatsLedgerWeb.LedgerLive do
       case filters["type"] do
         "deposit" -> [type: :deposit]
         "payment" -> [type: :payment]
+        "lightning" -> [type: :lightning]
         _ -> []
       end
 
@@ -238,7 +294,7 @@ defmodule SatsLedgerWeb.LedgerLive do
                 >
                   <span class="who">
                     {display_name(account)}
-                    <small>{account.tag || "where deposits come from"}</small>
+                    <small>{account.tag || about(account)}</small>
                   </span>
                   <span class={["num", balance < 0 && "neg"]}>{sats(balance)}</span>
                 </.link>
@@ -268,6 +324,9 @@ defmodule SatsLedgerWeb.LedgerLive do
                 <option value="" selected={@filters["type"] == ""}>All kinds</option>
                 <option value="payment" selected={@filters["type"] == "payment"}>Payments</option>
                 <option value="deposit" selected={@filters["type"] == "deposit"}>Deposits</option>
+                <option value="lightning" selected={@filters["type"] == "lightning"}>
+                  Lightning
+                </option>
               </select>
             </form>
             <p :if={@transfers == [] and not @filtered?} class="empty">
@@ -291,13 +350,59 @@ defmodule SatsLedgerWeb.LedgerLive do
             </ul>
           </section>
         </div>
+
+        <section class="card lightning" id="lightning">
+          <div class="card-head">
+            <h2>Lightning</h2>
+            <p :if={@lightning_balance} class="who">
+              <span class="num">{sats(@lightning_balance)}</span> sats paid out
+            </p>
+          </div>
+          <p :if={@payments == []} class="empty">No Lightning payments yet.</p>
+          <ul id="lightning-payments">
+            <li
+              :for={payment <- @payments}
+              id={"payment-#{payment.id}"}
+              class={payment.id == @flash_payment_id && "flash"}
+            >
+              <span class="who">
+                {host(payment.url)}
+                <small>
+                  {@key_names[payment.api_key_id]} · {Calendar.strftime(
+                    payment.inserted_at,
+                    "%H:%M:%S"
+                  )}
+                </small>
+              </span>
+              <span class="paid">
+                <span class="num">{sats(payment.amount_sat)}</span>
+                <small>{fee(payment)}</small>
+                <span class={["badge", payment.status]}>{payment.status}</span>
+              </span>
+            </li>
+          </ul>
+        </section>
       </div>
     </main>
     """
   end
 
   defp display_name(%{kind: "external"}), do: "Outside world"
+  defp display_name(%{kind: "lightning"}), do: "Lightning network"
   defp display_name(account), do: account.name
+
+  # The line under an account's name when it has no tag.
+  defp about(%{kind: "external"}), do: "where deposits come from"
+  defp about(%{kind: "lightning"}), do: "where agents' Lightning payments go"
+  defp about(_account), do: nil
+
+  defp host(url), do: URI.parse(url).host || url
+
+  # The ledger keeps the real fee (rounded up to a sat) once a payment
+  # succeeds; until then only the budget set aside for it is known.
+  defp fee(%{fee_sat: fee}) when is_integer(fee), do: "fee #{sats(fee)}"
+  defp fee(%{status: "failed"}), do: "refunded"
+  defp fee(%{fee_budget_sat: budget}), do: "fee ≤ #{sats(budget)}"
 
   # 1234567 → "1,234,567"
   defp sats(amount) when amount < 0, do: "-" <> sats(-amount)

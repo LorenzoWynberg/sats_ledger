@@ -80,6 +80,14 @@ defmodule SatsLedgerWeb.Layouts do
           }
           .row-link:hover { background: var(--paper); }
           li.selected .row-link { background: #f8ecd6; }
+          .lightning { margin-top: 16px; }
+          .lightning .card-head p { margin: 0; color: var(--muted); }
+          .paid { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; }
+          .paid small { color: var(--muted); font-size: 13px; }
+          .badge { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--paper); color: var(--muted); }
+          .badge.succeeded { background: #dcefe6; color: var(--in); }
+          .badge.failed { background: #f6dedb; color: var(--out); }
+          .badge.pending, .badge.reserving { background: #fdebc8; color: #8a4f00; }
         </style>
         <script defer src="/vendor/phoenix.min.js"></script>
         <script defer src="/vendor/phoenix_live_view.min.js"></script>

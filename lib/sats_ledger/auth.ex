@@ -209,6 +209,12 @@ defmodule SatsLedger.Auth do
     )
   end
 
+  @doc "The names of the keys in `ids`, as a map of id => name; unknown ids are left out."
+  @spec key_names([integer()]) :: %{integer() => String.t()}
+  def key_names(ids) do
+    Repo.all(from k in ApiKey, where: k.id in ^ids, select: {k.id, k.name}) |> Map.new()
+  end
+
   @doc "Revokes one of the account's own agent keys. Taking power away needs no signature."
   @spec revoke_agent_key(integer(), term()) :: :ok | {:error, :not_found}
   def revoke_agent_key(account_id, key_id) do
