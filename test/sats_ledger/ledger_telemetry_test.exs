@@ -5,7 +5,6 @@ defmodule SatsLedger.LedgerTelemetryTest do
 
   import SatsLedger.LedgerFixtures
 
-  alias SatsLedger.Ledger
 
   @start [:sats_ledger, :transfer, :start]
   @stop [:sats_ledger, :transfer, :stop]
