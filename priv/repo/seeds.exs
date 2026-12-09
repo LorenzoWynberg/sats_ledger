@@ -16,3 +16,10 @@ alias SatsLedger.Ledger.Account
 unless Repo.exists?(from a in Account, where: a.kind == "external") do
   Repo.insert!(%Account{name: "external", kind: "external"})
 end
+
+# The lightning account stands for sats that left through our Lightning node:
+# an agent's Lightning payment moves sats to it, a refund moves them back.
+# Like external it may go negative, and there is only ever one.
+unless Repo.exists?(from a in Account, where: a.kind == "lightning") do
+  Repo.insert!(%Account{name: "lightning", kind: "lightning"})
+end

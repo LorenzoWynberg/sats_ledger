@@ -59,6 +59,14 @@ defmodule SatsLedger.Ledger do
   end
 
   @doc """
+  The lightning account: sats that left the ledger through our Lightning
+  node. Made by the seeds (or a test fixture), never from input; raises if it
+  is missing.
+  """
+  @spec lightning_account!() :: Account.t()
+  def lightning_account!, do: Repo.one!(from a in Account, where: a.kind == "lightning")
+
+  @doc """
   Every account with its balance, oldest first, as `{account, balance}` pairs;
   or only the accounts in `ids`.
 
@@ -165,13 +173,25 @@ defmodule SatsLedger.Ledger do
       can make it, so the server cannot send from an account by itself.
     * `{:agent, api_key}`: an agent key the sender granted, for its own
       account, within the daily limit the sender signed.
+    * `{:lightning, api_key}`: that agent paying over Lightning. The sender
+      is the key's account and the receiver must be the lightning account
+      (`lightning_account!/0`); it counts against the key's
+      `lightning_daily_limit`, not its `daily_limit`, and needs no friendship.
+    * `{:lightning_refund, api_key}`: sats coming back from a Lightning
+      payment (an unused fee budget, a failed payment): from the lightning
+      account to the key's account.
 
   Calling it again with a key that has already been used writes nothing.
   If the request is the same one (same sender, receiver and amount) it
   returns the transfer stored under that key, with `replayed: true`; if it
   differs it returns `{:error, :idempotency_conflict}`.
   """
-  @type authorization :: :deposit | {:signature, binary()} | {:agent, ApiKey.t()}
+  @type authorization ::
+          :deposit
+          | {:signature, binary()}
+          | {:agent, ApiKey.t()}
+          | {:lightning, ApiKey.t()}
+          | {:lightning_refund, ApiKey.t()}
 
   @spec transfer(%{from_id: term(), to_id: term(), amount: term()}, String.t(), authorization()) ::
           {:ok, Transfer.t()}
@@ -183,6 +203,8 @@ defmodule SatsLedger.Ledger do
              | :forbidden
              | :invalid_signature
              | :daily_limit_exceeded
+             | :lightning_not_allowed
+             | :lightning_daily_limit_exceeded
              | Ecto.Changeset.t()}
   def transfer(attrs, idempotency_key, authorization) do
     # :telemetry.span/3 runs the function and emits events around it:
@@ -225,10 +247,13 @@ defmodule SatsLedger.Ledger do
   defp stop_metadata({:error, reason}) when is_atom(reason), do: %{result: reason}
 
   defp do_transfer(attrs, idempotency_key, authorization) do
-    # An agent's payments are tagged with its key, which its daily limit sums.
+    # An agent's payments (and Lightning refunds) are tagged with its key,
+    # which its daily limits sum.
     api_key_id =
       case authorization do
         {:agent, %ApiKey{id: id}} -> id
+        {:lightning, %ApiKey{id: id}} -> id
+        {:lightning_refund, %ApiKey{id: id}} -> id
         _ -> nil
       end
 
@@ -268,7 +293,9 @@ defmodule SatsLedger.Ledger do
     |> Multi.run(:accounts, fn repo, _ -> lock_accounts(repo, from_id, to_id) end)
     |> Multi.run(:replay, fn repo, _ -> check_replay(repo, transfer.idempotency_key) end)
     |> Multi.run(:authorize, fn repo, %{accounts: accounts} ->
-      authorize(repo, Map.fetch!(accounts, from_id), transfer, authorization)
+      from = Map.fetch!(accounts, from_id)
+      to = Map.fetch!(accounts, to_id)
+      authorize(repo, from, to, transfer, authorization)
     end)
     |> Multi.run(:friends, fn repo, %{authorize: how} ->
       check_friends(repo, how, from_id, to_id)
@@ -288,6 +315,11 @@ defmodule SatsLedger.Ledger do
   # Locks both accounts' rows until the transaction ends, so no other transfer
   # touching either account can run its own funds check or write entries
   # meanwhile. (Plain reads such as balance/1 take no lock and are not blocked.)
+  #
+  # Every Lightning payment and refund locks the one lightning account, so
+  # they run one at a time across all agents. That is the same trade-off as
+  # deposits and the external account: simple and always correct, at the cost
+  # of throughput on that one hot row.
   #
   # Both rows are locked in ONE query, ordered by id. If two transfers between
   # the same accounts ran in opposite directions and each locked its own
@@ -327,11 +359,13 @@ defmodule SatsLedger.Ledger do
 
   # Runs after the replay check, so a retry of a payment already made is
   # answered as a replay and never counted twice against an agent's limit.
-  defp authorize(_repo, %Account{kind: "external"}, _transfer, :deposit), do: {:ok, :deposit}
+  defp authorize(_repo, %Account{kind: "external"}, _to, _transfer, :deposit),
+    do: {:ok, :deposit}
 
   defp authorize(
          _repo,
          %Account{kind: "user", public_key: public_key},
+         _to,
          transfer,
          {:signature, sig}
        ) do
@@ -350,7 +384,7 @@ defmodule SatsLedger.Ledger do
 
   # The sum runs under the sender's row lock, so two payments by the same
   # agent cannot both fit under the limit by checking at the same moment.
-  defp authorize(repo, %Account{id: id}, transfer, {:agent, %ApiKey{account_id: id} = key}) do
+  defp authorize(repo, %Account{id: id}, _to, transfer, {:agent, %ApiKey{account_id: id} = key}) do
     spent = repo.one(spent_today_query(key.id))
 
     if spent + transfer.amount <= key.daily_limit,
@@ -358,12 +392,51 @@ defmodule SatsLedger.Ledger do
       else: {:error, :daily_limit_exceeded}
   end
 
-  defp authorize(_repo, _from, _transfer, {:signature, _sig}), do: {:error, :invalid_signature}
-  defp authorize(_repo, _from, _transfer, _authorization), do: {:error, :forbidden}
+  # An agent paying over Lightning: from its own account to the lightning
+  # account, within the separate Lightning limit its owner signed. As above,
+  # the sum runs under the row locks (here the lightning account's too), so
+  # two payments cannot both squeeze under the limit at once.
+  defp authorize(
+         repo,
+         %Account{id: id},
+         %Account{kind: "lightning"},
+         transfer,
+         {:lightning, %ApiKey{account_id: id} = key}
+       ) do
+    case key.lightning_daily_limit do
+      nil ->
+        {:error, :lightning_not_allowed}
+
+      limit ->
+        if lightning_spent(repo, key.id) + transfer.amount <= limit,
+          do: {:ok, :lightning},
+          else: {:error, :lightning_daily_limit_exceeded}
+    end
+  end
+
+  # Sats coming back from a Lightning payment go only to the key's own account.
+  # No limit applies: a refund only ever gives back what was debited.
+  defp authorize(
+         _repo,
+         %Account{kind: "lightning"},
+         %Account{id: id},
+         _transfer,
+         {:lightning_refund, %ApiKey{account_id: id}}
+       ),
+       do: {:ok, :lightning_refund}
+
+  defp authorize(_repo, _from, _to, _transfer, {:signature, _sig}),
+    do: {:error, :invalid_signature}
+
+  defp authorize(_repo, _from, _to, _transfer, _authorization), do: {:error, :forbidden}
 
   # A person, or their agent, pays only their friends. A deposit (from the
-  # external account, by an admin) can go to anyone.
-  defp check_friends(_repo, :deposit, _from_id, _to_id), do: {:ok, :deposit}
+  # external account, by an admin) can go to anyone, and a Lightning payment
+  # or refund moves sats to or from the lightning account, which is nobody's
+  # friend.
+  defp check_friends(_repo, how, _from_id, _to_id)
+       when how in [:deposit, :lightning, :lightning_refund],
+       do: {:ok, how}
 
   defp check_friends(repo, _how, from_id, to_id) do
     if repo.exists?(Friends.friendship_query(from_id, to_id)),
@@ -371,10 +444,12 @@ defmodule SatsLedger.Ledger do
       else: {:error, :not_a_friend}
   end
 
-  # The external account is the outside world and may go negative; a user
-  # account may not. This runs after the lock, so no concurrent transfer can
-  # spend the same sats between this check and the insert.
-  defp check_funds(_repo, %Account{kind: "external"}, _amount), do: {:ok, :external}
+  # The external and lightning accounts stand for the outside world and may
+  # go negative; a user account may not. This runs after the lock, so no
+  # concurrent transfer can spend the same sats between this check and the
+  # insert.
+  defp check_funds(_repo, %Account{kind: kind}, _amount) when kind in ["external", "lightning"],
+    do: {:ok, kind}
 
   defp check_funds(repo, %Account{id: id}, amount) do
     balance = repo.one(balance_query(id))
@@ -433,17 +508,70 @@ defmodule SatsLedger.Ledger do
     end)
   end
 
-  @doc "Sats an agent key has sent since midnight UTC, which its daily limit counts."
+  @doc """
+  Sats an agent key has sent since midnight UTC, which its daily limit counts.
+  Lightning payments and refunds are left out: they have their own limit
+  (`lightning_spent_today/1`).
+  """
   @spec spent_today(integer()) :: integer()
   def spent_today(api_key_id), do: Repo.one(spent_today_query(api_key_id))
 
   defp spent_today_query(api_key_id) do
-    today = DateTime.new!(Date.utc_today(), ~T[00:00:00], "Etc/UTC")
+    today = start_of_today()
+    lightning_ids = from a in Account, where: a.kind == "lightning", select: a.id
 
     from t in Transfer,
       where: t.api_key_id == ^api_key_id and t.inserted_at >= ^today,
+      where: t.from_account_id not in subquery(lightning_ids),
+      where: t.to_account_id not in subquery(lightning_ids),
       select: type(coalesce(sum(t.amount), 0), :integer)
   end
+
+  @doc """
+  Sats an agent key has paid over Lightning since midnight UTC, which its
+  Lightning daily limit counts: today's payments minus today's refunds.
+
+  Never below 0: a refund today for a payment made yesterday gives back
+  yesterday's limit, not extra room today.
+  """
+  @spec lightning_spent_today(integer()) :: integer()
+  def lightning_spent_today(api_key_id), do: lightning_spent(Repo, api_key_id)
+
+  # Takes `repo` so authorize/5 can run it inside the transfer's transaction.
+  defp lightning_spent(repo, api_key_id) do
+    today = start_of_today()
+
+    # Each of the key's transfers touching the lightning account is either a
+    # payment (sats TO it, counted +) or a refund (sats FROM it, counted -).
+    net =
+      repo.one(
+        from t in Transfer,
+          join: ln in Account,
+          on: ln.kind == "lightning" and (t.to_account_id == ln.id or t.from_account_id == ln.id),
+          where: t.api_key_id == ^api_key_id and t.inserted_at >= ^today,
+          select:
+            type(
+              coalesce(
+                sum(
+                  fragment(
+                    "CASE WHEN ? = ? THEN ? ELSE -? END",
+                    t.to_account_id,
+                    ln.id,
+                    t.amount,
+                    t.amount
+                  )
+                ),
+                0
+              ),
+              :integer
+            )
+      )
+
+    max(net, 0)
+  end
+
+  # Midnight UTC today: when both daily limits start over.
+  defp start_of_today, do: DateTime.new!(Date.utc_today(), ~T[00:00:00], "Etc/UTC")
 
   defp balance_query(account_id) do
     # SUM over a bigint column comes back from Postgres as numeric (a Decimal

@@ -25,6 +25,11 @@ defmodule SatsLedger.LedgerFixtures do
     Repo.insert!(%Account{name: "external", kind: "external"})
   end
 
+  # Inserted directly, like the external account. At most one may exist.
+  def lightning_account_fixture do
+    Repo.insert!(%Account{name: "lightning", kind: "lightning"})
+  end
+
   @doc "The test key pair of an account: `{public_key, private_key}`."
   def key_pair(account_id) do
     :crypto.generate_key(:eddsa, :ed25519, :crypto.hash(:sha256, "test account #{account_id}"))
