@@ -91,7 +91,9 @@ export async function sign(privateKey, message) {
 // here must be made there too, or every signature fails.
 export const messages = {
   payment: (from, to, amount, key) => `sats_ledger payment v1\nfrom:${from}\nto:${to}\namount:${amount}\nkey:${key}`,
-  grant: (account, name, limit, nonce) => `sats_ledger agent grant v1\naccount:${account}\nname:${name}\ndaily_limit:${limit}\nnonce:${nonce}`,
+  // lightningLimit is 0 when the agent may not pay over Lightning.
+  grant: (account, name, limit, lightningLimit, nonce) =>
+    `sats_ledger agent grant v2\naccount:${account}\nname:${name}\ndaily_limit:${limit}\nlightning_daily_limit:${lightningLimit}\nnonce:${nonce}`,
 };
 
 // ---- Keeping the words on this device with a passkey ------------------------

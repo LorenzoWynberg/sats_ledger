@@ -101,6 +101,7 @@
   .newkey { display: grid; grid-template-columns: 1fr 150px auto; gap: 10px; align-items: end; }
   @media (max-width: 520px) { .newkey { grid-template-columns: 1fr; } }
   .newkey .field { margin: 0; }
+  .newkey .check-row, .newkey #agent-ln-field { grid-column: 1 / -1; }
   .ok-note { color: var(--in); font-size: 15px; margin: 6px 0 0; }
   .check-row { display: flex; gap: 10px; align-items: center; font-weight: 500; cursor: pointer; }
   .check-row input { width: 20px; height: 20px; accent-color: var(--sat); }
@@ -372,12 +373,14 @@
 
       <div class="card" aria-labelledby="agent-title">
         <h3 id="agent-title">AI agents</h3>
-        <p class="hint" style="margin-bottom:12px">Give an agent such as Claude its own key. It can check your balance, add and invite friends, and pay your friends for you, up to a daily limit you sign. Revoke it here at any time.</p>
+        <p class="hint" style="margin-bottom:12px">Give an agent such as Claude its own key. It can check your balance, add and invite friends, and pay your friends for you, up to a daily limit you sign. You can also let it pay for paid APIs over Lightning, with its own daily limit. Revoke it here at any time.</p>
         <ul class="list" id="keys"></ul>
         <form class="newkey" id="newkey">
           <label class="field"><span>Agent name</span><input id="agent-name" value="Claude" maxlength="255" required></label>
           <label class="field"><span>Daily limit (sats)</span><input id="agent-limit" type="number" min="1" step="1" value="10000" required></label>
           <button class="btn">Create key</button>
+          <label class="check-row"><input type="checkbox" id="agent-ln"> May pay over Lightning</label>
+          <label class="field" id="agent-ln-field" hidden><span>Lightning sats per day</span><input id="agent-ln-limit" type="number" min="1" step="1" value="1000" disabled required></label>
         </form>
         <p class="err" id="newkey-err" role="alert"></p>
         <div class="made" id="made" hidden>
@@ -1204,23 +1207,37 @@ async function loadKeys() {
   const { json } = await api("GET", "/api/agent_keys");
   if (!json) return;
   $("keys").innerHTML = json.data.map((k) => `<li>
-      <div class="grow"><div class="what">${esc(k.name)}</div><div class="when">Up to ${fmt(k.daily_limit)} sats a day, made ${new Date(k.inserted_at).toLocaleDateString()}</div></div>
+      <div class="grow"><div class="what">${esc(k.name)}</div><div class="when">Up to ${fmt(k.daily_limit)} sats a day, ${k.lightning_daily_limit ? `${fmt(k.lightning_daily_limit)} over Lightning` : "no Lightning"}, made ${new Date(k.inserted_at).toLocaleDateString()}</div></div>
       <button type="button" class="btn quiet" data-revoke="${k.id}">Revoke</button></li>`).join("");
 }
 
-// The grant (account, name, limit, a fresh nonce) is signed here, so the
-// server can only make a key its owner actually asked for.
+// The Lightning limit shows only when the box is ticked. A disabled input is
+// skipped by the form's own checks, so an unticked box needs no number.
+function showLightning() {
+  const on = $("agent-ln").checked;
+  $("agent-ln-field").hidden = !on;
+  $("agent-ln-limit").disabled = !on;
+}
+$("agent-ln").addEventListener("change", showLightning);
+
+// The grant (account, name, limits, a fresh nonce) is signed here, so the
+// server can only make a key its owner actually asked for. No Lightning is
+// signed as a limit of 0 and left out of the request.
 $("newkey").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("newkey-err").textContent = "";
   const name = $("agent-name").value.trim(), limit = Number($("agent-limit").value);
+  const lightning = $("agent-ln").checked ? Number($("agent-ln-limit").value) : 0;
   const { status, json } = await busy($("newkey"), async () => {
     const nonce = keys.b64url(crypto.getRandomValues(new Uint8Array(16)));
-    const signature = await keys.sign(wallet.privateKey, keys.messages.grant(wallet.accountId, name, limit, nonce));
-    return api("POST", "/api/agent_keys", { name, daily_limit: limit, nonce, signature });
+    const signature = await keys.sign(wallet.privateKey, keys.messages.grant(wallet.accountId, name, limit, lightning, nonce));
+    const body = { name, daily_limit: limit, nonce, signature };
+    if (lightning > 0) body.lightning_daily_limit = lightning;
+    return api("POST", "/api/agent_keys", body);
   });
-  if (status !== 201) return ($("newkey-err").textContent = "Couldn't create the key. Check the name and limit and try again.");
+  if (status !== 201) return ($("newkey-err").textContent = "Couldn't create the key. Check the name and limits and try again.");
   $("newkey").reset();
+  showLightning();
   $("mcp-cmd").textContent = `claude mcp add --transport http sats-ledger ${location.origin}/mcp \\\n  --header "Authorization: Bearer ${json.token}"`;
   $("made").hidden = false;
   loadKeys();

@@ -157,7 +157,10 @@ not affected; they have their daily limit.
 that grant; the server makes an `sk_` key for it and shows it once
 (`POST /api/agent_keys`; list and revoke with `GET` / `DELETE`). Its payments
 count against the limit (sats sent since midnight UTC), summed under the
-sender's row lock so two payments cannot both squeeze under it.
+sender's row lock so two payments cannot both squeeze under it. The person
+may also tick "May pay over Lightning" and sign a separate Lightning daily
+limit in the same grant (`lightning_daily_limit`; absent means no
+Lightning).
 
 Keys and reset codes are 32 random bytes; only their SHA-256 hash is stored.
 `mix sats.key revoke <id>` stops any key at once.

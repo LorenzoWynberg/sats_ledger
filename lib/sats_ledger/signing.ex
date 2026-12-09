@@ -17,9 +17,18 @@ defmodule SatsLedger.Signing do
     "sats_ledger payment v1\nfrom:#{from_id}\nto:#{to_id}\namount:#{amount}\nkey:#{idempotency_key}"
   end
 
-  @doc "What a wallet signs to let an agent key spend up to `daily_limit` sats a day."
-  def grant_message(account_id, name, daily_limit, nonce) do
-    "sats_ledger agent grant v1\naccount:#{account_id}\nname:#{name}\ndaily_limit:#{daily_limit}\nnonce:#{nonce}"
+  @doc """
+  What a wallet signs to let an agent key spend up to `daily_limit` sats a day
+  to friends, and up to `lightning_daily_limit` sats a day over Lightning
+  (`0` when the agent may not pay over Lightning).
+
+  Only v2 is produced. Keys granted under v1 keep working: a grant's
+  signature is checked once, when the key is created, and never again.
+  `priv/playground/keys.js` builds the same text byte for byte.
+  """
+  def grant_message(account_id, name, daily_limit, lightning_daily_limit, nonce) do
+    "sats_ledger agent grant v2\naccount:#{account_id}\nname:#{name}\ndaily_limit:#{daily_limit}" <>
+      "\nlightning_daily_limit:#{lightning_daily_limit}\nnonce:#{nonce}"
   end
 
   @doc "Whether `signature` is `public_key`'s signature of `message`. Malformed input is just false."
