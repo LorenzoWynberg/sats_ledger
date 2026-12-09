@@ -19,6 +19,11 @@ config :sats_ledger, SatsLedger.PriceServer, req_options: []
 # PriceServer instance with `Application.put_env/3`.
 config :sats_ledger, :price_server, SatsLedger.PriceServer
 
+# The Lightning node payments go through (a SatsLedger.Lightning.Node behaviour).
+# Its URL, macaroon and TLS certificate are read from the environment in runtime.exs.
+config :sats_ledger, :lightning_node, SatsLedger.Lightning.LND
+config :sats_ledger, SatsLedger.Lightning.LND, req_options: []
+
 # Configure the endpoint
 config :sats_ledger, SatsLedgerWeb.Endpoint,
   url: [host: "localhost"],
