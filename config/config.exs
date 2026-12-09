@@ -24,6 +24,13 @@ config :sats_ledger, :price_server, SatsLedger.PriceServer
 config :sats_ledger, :lightning_node, SatsLedger.Lightning.LND
 config :sats_ledger, SatsLedger.Lightning.LND, req_options: []
 
+# L402 client (SatsLedger.L402). `req_options` are merged into every request to
+# a seller (tests use it to stub HTTP). Only sellers whose "host:port" is on
+# the allow-list can be called, so an agent can neither point the server at an
+# internal address nor pay a seller nobody approved. Empty: nobody.
+config :sats_ledger, SatsLedger.L402, req_options: []
+config :sats_ledger, :l402_allowed_hosts, []
+
 # Configure the endpoint
 config :sats_ledger, SatsLedgerWeb.Endpoint,
   url: [host: "localhost"],

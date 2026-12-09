@@ -73,3 +73,8 @@ config :sats_ledger, SatsLedger.Lightning.LND,
   url: "http://lnd.test",
   macaroon_hex: "0201036c6e64",
   req_options: [plug: {Req.Test, SatsLedger.Lightning.LND}]
+
+# The L402 client calls sellers through Req.Test stubs; the tests' seller is
+# http://seller.test (port 80).
+config :sats_ledger, SatsLedger.L402, req_options: [plug: {Req.Test, SatsLedger.L402}]
+config :sats_ledger, :l402_allowed_hosts, ["seller.test:80"]
