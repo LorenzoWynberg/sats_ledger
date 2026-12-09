@@ -39,7 +39,12 @@ only what changed over a websocket. `Ledger.transfer` announces each new
 transfer on a PubSub topic after its transaction commits, and every open page
 is subscribed. A burst of payments is read from the database once, not once
 per payment: the page takes every transfer message already waiting in its
-mailbox before it reloads.
+mailbox before it reloads. A **Lightning** panel lists the 20 latest
+Lightning payments (host, agent key, amount, fee, status) and what the
+lightning account has paid out; `SatsLedger.Lightning` announces each status
+change on its own PubSub topic, so a payment turns from pending to succeeded
+or failed there as it happens. The transfer filter has a Lightning kind of
+its own: payments between people never include Lightning debits or refunds.
 
 `mix setup` also runs `priv/repo/seeds.exs`, which creates the **external
 account**. On a fresh database it is account `1`. It stands for the world
