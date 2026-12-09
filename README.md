@@ -440,13 +440,14 @@ daily limit they signed.** Admin keys and wallet sessions are refused (403).
 
 | Tool | Does |
 |---|---|
-| `my_account` | Your account, tag, balance and what is left of today's limit |
+| `my_account` | Your account, tag, balance and what is left of today's limit; `lightning: {limit, spent_today, left_today}`, or `null` without a Lightning grant |
 | `my_payments` | Payments into and out of your account |
 | `list_friends` | You and your friends, the only people you can pay (only your balance) |
 | `add_friend` | Ask someone by their tag; they accept in their wallet |
 | `invite_friend` | A sign-up link to give someone new; whoever signs up with it becomes a friend |
 | `get_price` | The BTC/USD price |
 | `send` | Send sats from your account; `idempotency_key` required |
+| `pay_l402` | Fetch a URL that charges over Lightning (L402), paying from your account: `url`, `max_sats`, `idempotency_key`. Allowed hosts only; reuse the key on retry. If the seller fails after payment, the error carries the macaroon and preimage |
 
 - **No way to name the sender.** `send` has no `from_id`: the sats always
   leave the key's own account, so an agent cannot spend anyone else's.
@@ -458,6 +459,9 @@ daily limit they signed.** Admin keys and wallet sessions are refused (403).
 - **Retries are free.** Agents retry after a timeout or when they re-plan a
   step. A retry with the same `idempotency_key` returns the original payment
   (`"replayed": true`) instead of paying twice.
+- **Lightning needs its own grant.** `pay_l402` works only for a key whose
+  owner signed a Lightning daily limit, and only towards allowed hosts. See
+  [Lightning and L402](#lightning-and-l402).
 
 A tool's own failure (`insufficient_funds`, an unknown account) comes back as
 a normal result with `isError: true` so the model can read it and correct
@@ -475,3 +479,175 @@ claude mcp add --transport http sats-ledger http://localhost:4000/mcp \
 
 The `.mcp.json` in this repo does the same from inside the project, reading the
 key from the `SATS_LEDGER_KEY` environment variable so no key is committed.
+
+## Lightning and L402
+
+An agent holding sats here can buy from a paid API over Lightning: it calls
+`pay_l402`, and sats_ledger checks its limits, records the payment in the
+ledger, pays the invoice from our LND node, and hands back the data. Regtest
+only: there is no mainnet config anywhere.
+
+### What L402 is
+
+HTTP has had a status for this since 1997: `402 Payment Required`. L402 gives
+it a protocol. The seller answers an unpaid request with a 402 and a header:
+
+```text
+WWW-Authenticate: L402 macaroon="AgEE...", invoice="lnbcrt1u1p..."
+```
+
+- The **invoice** is a Lightning payment request for the price. It commits to
+  a **payment hash**, the SHA-256 of a secret only the seller's node knows.
+- The **macaroon** is a bearer token, also bound to that payment hash, and
+  useless on its own.
+- Paying the invoice is what reveals the secret, the **preimage**. Lightning
+  hands it back to the payer only when the payment settles, so holding it is
+  proof of payment.
+- The buyer sends the request again with `Authorization: L402 <macaroon>:<preimage>`.
+  The seller checks that `sha256(preimage)` matches the hash in the macaroon,
+  and lets it through. No account, no API key, no card: the payment is the
+  credential.
+
+Here the seller side is Lightning Labs' **Aperture**, a reverse proxy that
+does all of that in front of any HTTP API. sats_ledger is the buyer: a
+custodian paying on its agents' behalf (`SatsLedger.L402`).
+
+### The flow
+
+```text
+agent ──MCP pay_l402(url, max_sats, idempotency_key)──▶ sats_ledger
+  1. GET url                              ──▶ Aperture ─▶ 402 + macaroon + invoice
+  2. decode the invoice with our node: amount, payment hash, expiry
+  3. refuse before anything moves: host not allowed, invoice expiring,
+     not whole sats, amount + fee budget > max_sats, over the Lightning
+     daily limit, not enough balance
+  4. lightning_payments row, then a ledger transfer agent → lightning
+     for amount + fee budget (key "ln:<hash>")
+  5. pay from alice (ours) ──▶ bob (routes) ──▶ carol (the seller's node)
+  6. succeeded: store preimage + real fee, refund the unused fee budget
+     failed:    refund everything (key "ln:<hash>:refund")
+     no answer: leave it pending for the reconciler
+  7. GET url with Authorization: L402 <macaroon>:<preimage> ──▶ the data
+```
+
+The fee budget is `max(10, ceil(amount / 100))` sats, reserved up front and
+sent to LND as the fee limit, so a route that would cost more fails instead of
+overspending. LND reports fees in millisats; the ledger keeps whole sats and
+rounds the fee **up**, so the custodian never under-charges.
+
+### When it goes wrong
+
+Each of these has a test (`test/sats_ledger/l402_test.exs`,
+`lightning_test.exs`, `lightning_concurrency_test.exs`,
+`lightning/reconciler_test.exs`, and the MCP controller test):
+
+| What happens | What sats_ledger does |
+|---|---|
+| Invoice expired, or expires within 30 s | refused before any debit |
+| Amount + fee budget over `max_sats` | refused before any debit |
+| Key has no Lightning grant, or it is used up for today | refused before any debit (`lightning_not_allowed`, `lightning_daily_limit_exceeded`) |
+| Not enough balance | refused before any debit |
+| Invoice for a fraction of a sat, or for no amount | refused before any debit |
+| Host not on the allow-list | refused before any request is made |
+| Seller sends a malformed 402, or rate-limits us (429) | clear error, nothing paid |
+| No route, or the payment fails | full refund; payment `failed` |
+| Our node is unreachable, or we crash after the debit | payment stays `pending`; the reconciler asks the node and settles it |
+| Same idempotency key again, even at the same instant | never pays twice: the stored result, a re-fetch with the stored token, or `payment_pending` |
+| Same idempotency key for a different URL | `idempotency_conflict`, nothing paid |
+| Seller still refuses after we paid (402 again, 5xx, down) | the error carries the macaroon and preimage: the agent has its proof, and a retry with the same key re-fetches without paying |
+| Owner revokes the key between calls | refused before any debit |
+
+After all of it, every ledger entry still sums to 0, and the lightning
+account's balance is what our node actually paid out.
+
+### Two keys, because one is not enough
+
+A payment hash looks like the natural idempotency key: one invoice, one
+payment. It is not enough, because **Aperture issues a fresh invoice on every
+unpaid request**. An agent that times out and retries gets a new invoice with
+a new hash, and a hash-keyed system would happily pay both.
+
+So there are two layers:
+
+- **The agent's `idempotency_key`** names the *purchase*. One row per
+  `(api_key, idempotency_key)`, under a unique index. A retry finds that row
+  before ever asking the seller for a new invoice, and answers from it.
+  Two calls at the same instant race on the insert: one wins, the other lands
+  on the existing row and never reaches the debit.
+- **The payment hash** names the *invoice*. It keys the ledger transfers
+  (`ln:<hash>`, `ln:<hash>:refund`), so a retried debit or refund can never
+  move sats twice, and it is unique across payments, so one invoice cannot be
+  charged to two purchases. LND itself refuses to pay a hash twice, the last
+  line behind both.
+
+### A separate, signed grant
+
+Paying a friend and paying a stranger's API over Lightning are different
+risks, so they are different permissions. An agent key can pay over Lightning
+only if its owner ticked **May pay over Lightning** and set a Lightning daily
+limit when making it, and the owner's wallet signs that limit along with the
+rest of the grant. The server cannot add or raise it. The limit counts what
+the key actually spent today: debits minus refunds, so a failed payment gives
+its reservation back. And sellers must be on an allow-list
+(`:l402_allowed_hosts`), so an agent cannot point the server at an internal
+address or a seller nobody approved.
+
+### The reconciler
+
+The dangerous moment is after the debit and before an answer from the node:
+the sats may or may not have left. Refunding then could give back sats that
+were in fact paid; doing nothing would strand them. So that payment stays
+`pending`, and `SatsLedger.Lightning.Reconciler`, a supervised GenServer,
+settles it. Every 30 seconds it takes each payment nobody has touched for 60
+seconds and asks the node by payment hash: succeeded settles it with its fee,
+failed or never started refunds it, no answer yet leaves it for next time.
+Settling is safe to repeat and to race (the refund is keyed by the hash, and
+the status is only written onto a row that is still open), so the request and
+the reconciler can both try at once.
+
+### The lightning account is a hot row
+
+Every Lightning payment and every refund is a transfer to or from the one
+`lightning` account, and a transfer locks both accounts' rows. So all
+Lightning payments in the system queue on that one lock, the way deposits
+queue on the external account. For a demo that is the right trade: one
+account, one number that must equal what the node paid out, trivially
+checked. At real volume it caps throughput at one Lightning ledger write at a
+time.
+
+The fix is to split it: N lightning accounts (say 16), each payment
+picking one by its payment hash. Writes spread across N locks, the refund
+finds the same account by the same hash, and "what the node paid out" becomes
+the sum of N balances, still one query.
+
+### Run it
+
+The regtest network comes from
+[agent-pays](https://github.com/LorenzoWynberg/agent-pays): bitcoind, three
+LND nodes (alice is ours, bob routes, carol is the seller's) and Aperture on
+`localhost:8081` in front of a small Go API (`/v1/snapshot` 100 sats,
+`/v1/report` 500, `/v1/bulk` 250,000, more than alice's channel can carry).
+
+```sh
+git clone https://github.com/LorenzoWynberg/agent-pays ../agent-pays
+(cd ../agent-pays && make up)        # needs Docker
+demo/env.sh                          # writes demo/.env (AGENT_PAYS_DIR if not ../agent-pays)
+source demo/.env
+mix test --only e2e                  # the end-to-end test, against the live network
+mix phx.server                       # then let Claude pay: demo/agent.md
+```
+
+`demo/.env` holds alice's REST URL, her TLS certificate and a **pay-only**
+macaroon: it can decode and pay invoices and look up payments, nothing else.
+LND's certificate is self-signed, so `SatsLedger.Lightning.LND` pins exactly
+that certificate.
+
+The end-to-end test (`test/e2e/l402_e2e_test.exs`, excluded from `mix test`)
+pays the 100 sat snapshot, retries with the same key and pays nothing, checks
+the agent paid amount + fee and the lightning account holds exactly that,
+finds the payment in LND by hash, and sends the 250,000 sat `/v1/bulk`
+payment to fail and be refunded in full, the ledger summing to 0 throughout.
+
+Aperture rate-limits unpaid requests (ten challenges, then about one every
+six minutes). If calls come back `rate_limited`, restart it from agent-pays:
+`docker compose -p agent-pays -f network/docker-compose.yml restart aperture`.
