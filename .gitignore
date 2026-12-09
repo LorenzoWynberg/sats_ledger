@@ -31,3 +31,6 @@ sats_ledger-*.tar
 
 # Playwright MCP screenshots and logs
 /.playwright-mcp/
+
+# Regtest LND credentials written by demo/env.sh
+/demo/.env

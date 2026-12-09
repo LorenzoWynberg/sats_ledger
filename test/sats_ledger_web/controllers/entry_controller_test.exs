@@ -3,8 +3,6 @@ defmodule SatsLedgerWeb.EntryControllerTest do
 
   import SatsLedger.LedgerFixtures
 
-  alias SatsLedger.Ledger
-
   setup do
     alice = account_fixture(%{name: "alice"})
     bob = account_fixture(%{name: "bob"})
