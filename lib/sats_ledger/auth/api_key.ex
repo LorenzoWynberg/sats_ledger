@@ -9,6 +9,10 @@ defmodule SatsLedger.Auth.ApiKey do
   their wallet: it sees that account and may send from it, at most
   `daily_limit` sats per UTC day. `grant_signature` is the owner's signature
   over that grant (see `SatsLedger.Signing.grant_message/4`).
+
+  An agent key may also pay over Lightning, at most `lightning_daily_limit`
+  sats per UTC day, counted apart from `daily_limit`. `nil` means it may not
+  pay over Lightning at all.
   """
   use Ecto.Schema
 
@@ -21,6 +25,7 @@ defmodule SatsLedger.Auth.ApiKey do
     field :token_hash, :binary, redact: true
     field :revoked_at, :utc_datetime
     field :daily_limit, :integer
+    field :lightning_daily_limit, :integer
     field :grant_signature, :binary
 
     belongs_to :account, Account

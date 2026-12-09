@@ -43,10 +43,11 @@ mailbox before it reloads.
 
 `mix setup` also runs `priv/repo/seeds.exs`, which creates the **external
 account**. On a fresh database it is account `1`. It stands for the world
-outside the ledger and is the only account allowed to go negative. Use it as
-the sender to bring sats into the ledger. It can only be created by the seeds:
-`kind` is never accepted from the API, so a client cannot create an account
-that is allowed to go negative.
+outside the ledger and may go negative. Use it as the sender to bring sats into
+the ledger. The seeds also create the **lightning account**, which stands for
+sats that left through our Lightning node and may go negative too. Both can
+only be created by the seeds: `kind` is never accepted from the API, so a
+client cannot create an account that is allowed to go negative.
 
 `mix test` runs the tests (it creates and migrates the test database itself).
 `mix precommit` is the full check: compile with warnings as errors, unlock
@@ -75,7 +76,8 @@ user account go negative.
   B-to-A transfer running at once would each hold one lock and wait forever for
   the other (a deadlock). In id order, both ask for the lower id first, so one
   simply waits for the other to finish. A consequence: every deposit locks the
-  external account, so deposits run one at a time.
+  external account, so deposits run one at a time; likewise every Lightning
+  payment and refund locks the lightning account.
 - **Transfers are idempotent.** Every transfer needs an `Idempotency-Key` header
   (see below), so a client can safely retry after a timeout without paying twice.
 
