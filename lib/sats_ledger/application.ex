@@ -14,6 +14,9 @@ defmodule SatsLedger.Application do
       # "ledger", and every open live ledger page is subscribed to it.
       {Phoenix.PubSub, name: SatsLedger.PubSub},
       SatsLedger.PriceServer,
+      # Settles Lightning payments left in doubt; it needs the Repo, so it
+      # starts after it. `nil` (dropped below) when turned off.
+      reconciler(),
       # Start to serve requests, typically the last entry
       SatsLedgerWeb.Endpoint
     ]
@@ -21,7 +24,14 @@ defmodule SatsLedger.Application do
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: SatsLedger.Supervisor]
-    Supervisor.start_link(children, opts)
+    Supervisor.start_link(Enum.reject(children, &is_nil/1), opts)
+  end
+
+  # Tests turn the reconciler off (config/test.exs) and call
+  # `Reconciler.run_once/0` themselves, inside their database sandbox.
+  defp reconciler do
+    if Application.get_env(:sats_ledger, :start_reconciler, true),
+      do: SatsLedger.Lightning.Reconciler
   end
 
   # Tell Phoenix to update the endpoint configuration

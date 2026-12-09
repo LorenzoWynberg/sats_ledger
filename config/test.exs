@@ -78,3 +78,7 @@ config :sats_ledger, SatsLedger.Lightning.LND,
 # http://seller.test (port 80).
 config :sats_ledger, SatsLedger.L402, req_options: [plug: {Req.Test, SatsLedger.L402}]
 config :sats_ledger, :l402_allowed_hosts, ["seller.test:80"]
+
+# The reconciler runs on a timer outside any test's database sandbox; tests
+# call SatsLedger.Lightning.Reconciler.run_once/0 directly instead.
+config :sats_ledger, :start_reconciler, false
