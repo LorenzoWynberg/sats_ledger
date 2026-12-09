@@ -10,6 +10,10 @@ config :sats_ledger, SatsLedger.Repo,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
 
+# The L402 seller the agent may pay in development: the demo network's
+# Aperture proxy (the agent-pays setup listens on localhost:8081).
+config :sats_ledger, :l402_allowed_hosts, ["localhost:8081"]
+
 # For development, we disable any cache and enable
 # debugging and code reloading.
 #
