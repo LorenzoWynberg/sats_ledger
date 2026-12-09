@@ -73,3 +73,7 @@ config :sats_ledger, SatsLedger.Lightning.LND,
   url: "http://lnd.test",
   macaroon_hex: "0201036c6e64",
   req_options: [plug: {Req.Test, SatsLedger.Lightning.LND}]
+
+# The reconciler runs on a timer outside any test's database sandbox; tests
+# call SatsLedger.Lightning.Reconciler.run_once/0 directly instead.
+config :sats_ledger, :start_reconciler, false
