@@ -10,15 +10,22 @@ defmodule SatsLedgerWeb.MCP.Tools do
   none that deposits. An agent may add friends and make invite links for its
   owner, which cost nothing.
 
-  `send` requires an `idempotency_key`. Agents retry (a timeout, a re-planned
-  step), and a retry with the same key returns the original payment instead of
-  paying twice.
+  `pay_l402` pays for an API that charges over Lightning (L402: HTTP 402
+  plus an invoice), from the same account. It is only for agents whose owner
+  also signed a separate Lightning daily limit into the grant, and it only
+  calls the sellers on the server's allow-list. The money side and the whole
+  exchange are `SatsLedger.L402`; this module checks the arguments and shapes
+  the answer.
+
+  `send` and `pay_l402` require an `idempotency_key`. Agents retry (a timeout,
+  a re-planned step), and a retry with the same key returns the original
+  payment instead of paying twice.
 
   The results reuse the HTTP API's JSON views, so an agent sees the same
   shapes a REST client does.
   """
 
-  alias SatsLedger.{Friends, Ledger, PriceServer}
+  alias SatsLedger.{Friends, L402, Ledger, PriceServer}
   alias SatsLedger.Auth.ApiKey
   alias SatsLedgerWeb.{AccountJSON, ChangesetJSON, PriceJSON, TransferJSON}
 
@@ -33,7 +40,7 @@ defmodule SatsLedgerWeb.MCP.Tools do
     %{
       name: "my_account",
       description:
-        "Your account: its id, name, tag (what friends add you by) and balance in sats (integers, never floats), and how much of today's spending limit is left.",
+        "Your account: its id, name, tag (what friends add you by) and balance in sats (integers, never floats), how much of today's spending limit is left, and the same for Lightning payments (lightning is null when you may not pay over Lightning).",
       inputSchema: %{type: "object", properties: %{}},
       annotations: %{readOnlyHint: true}
     },
@@ -97,6 +104,40 @@ defmodule SatsLedgerWeb.MCP.Tools do
         required: ["to_id", "amount", "idempotency_key"]
       },
       annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: true}
+    },
+    %{
+      name: "pay_l402",
+      description: """
+      Fetch a URL that charges for access over Lightning (L402), paying real
+      sats (on this server: regtest sats) from your account. Only sellers on the
+      server's allow-list can be called, and only within the separate Lightning
+      daily limit your owner signed (see my_account). Pays at most max_sats,
+      invoice plus routing fee; a URL that asks for nothing is fetched for free.
+      Returns the seller's status and body, with paid_sat and fee_sat. Pick a
+      new idempotency_key for each new purchase, and reuse the SAME key when
+      retrying one: a retry then re-fetches with the token already paid for
+      instead of paying twice. If the seller fails after you paid, the error
+      carries the macaroon and preimage: your proof of payment.
+      """,
+      inputSchema: %{
+        type: "object",
+        properties: %{
+          url: %{type: "string", description: "The http(s) URL to fetch"},
+          max_sats: %{
+            type: "integer",
+            minimum: 1,
+            description: "The most to spend, invoice plus fee, in whole sats"
+          },
+          idempotency_key: %{type: "string", minLength: 1, maxLength: 255}
+        },
+        required: ["url", "max_sats", "idempotency_key"]
+      },
+      annotations: %{
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true
+      }
     }
   ]
 
@@ -124,11 +165,9 @@ defmodule SatsLedgerWeb.MCP.Tools do
     }
 
     {:ok,
-     Map.put(
-       AccountJSON.show(%{account: account, balance: Ledger.balance(id)}),
-       :daily_limit,
-       limit
-     )}
+     AccountJSON.show(%{account: account, balance: Ledger.balance(id)})
+     |> Map.put(:daily_limit, limit)
+     |> Map.put(:lightning, lightning_limit(key))}
   end
 
   def call("my_payments", args, %ApiKey{account_id: id}) do
@@ -181,6 +220,40 @@ defmodule SatsLedgerWeb.MCP.Tools do
       end
     end
   end
+
+  # The payer is always the key's own account, as with `send`.
+  def call("pay_l402", args, %ApiKey{} = api_key) do
+    with {:ok, url} <- url(args["url"]),
+         {:ok, max_sats} <- max_sats(args["max_sats"]),
+         {:ok, key} <- idempotency_key(args["idempotency_key"]),
+         {:ok, result} <- L402.fetch(api_key, url, max_sats, key) do
+      {:ok, Map.update!(result, :body, &json_safe/1)}
+    end
+  end
+
+  # nil when the owner's grant does not let this key pay over Lightning.
+  defp lightning_limit(%ApiKey{lightning_daily_limit: nil}), do: nil
+
+  defp lightning_limit(%ApiKey{lightning_daily_limit: limit} = key) do
+    spent = Ledger.lightning_spent_today(key.id)
+    %{limit: limit, spent_today: spent, left_today: max(limit - spent, 0)}
+  end
+
+  # Req has already decoded a JSON body into a map; anything else arrives as
+  # a binary. A binary that is not valid UTF-8 (an image, say) cannot go into
+  # a JSON reply as it is, and the agent may have paid for it, so it is sent
+  # base64-encoded rather than crashing the call.
+  defp json_safe(body) when is_binary(body) do
+    if String.valid?(body), do: body, else: %{base64: Base.encode64(body)}
+  end
+
+  defp json_safe(body), do: body
+
+  defp url(url) when is_binary(url) and url != "", do: {:ok, url}
+  defp url(_url), do: {:error, :invalid_url}
+
+  defp max_sats(max) when is_integer(max) and max >= 1, do: {:ok, max}
+  defp max_sats(_max), do: {:error, :invalid_max_sats}
 
   # Unlike an HTTP header, a string decoded from JSON is always valid UTF-8,
   # so only presence is checked here; the Transfer changeset checks its length.
