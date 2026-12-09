@@ -1,6 +1,6 @@
 # L402 agent wallet: design
 
-Date: 2026-12-08. Status: approved 2026-12-08.
+Date: 2026-12-08. Status: awaiting the owner's approval.
 
 ## Intent
 
