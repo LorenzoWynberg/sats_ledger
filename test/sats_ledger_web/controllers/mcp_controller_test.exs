@@ -1,9 +1,12 @@
 defmodule SatsLedgerWeb.MCPControllerTest do
-  use SatsLedgerWeb.ConnCase, async: true
+  # Not async: the pay_l402 tests use SatsLedger.FakeNode, one named process
+  # shared by whichever test is running.
+  use SatsLedgerWeb.ConnCase, async: false
 
   import SatsLedger.LedgerFixtures
 
-  alias SatsLedger.Ledger
+  alias SatsLedger.{Auth, FakeNode, L402, Ledger, Repo}
+  alias SatsLedger.Lightning.Payment
 
   # Every test speaks MCP as alice's agent: with an agent key alice granted.
   setup %{conn: conn} do
@@ -73,7 +76,7 @@ defmodule SatsLedgerWeb.MCPControllerTest do
     %{"result" => %{"tools" => tools}} = rpc(conn, "tools/list")
 
     assert Enum.map(tools, & &1["name"]) ==
-             ~w(my_account my_payments list_friends add_friend invite_friend get_price send)
+             ~w(my_account my_payments list_friends add_friend invite_friend get_price send pay_l402)
 
     send_tool = Enum.find(tools, &(&1["name"] == "send"))
     refute Map.has_key?(send_tool["inputSchema"]["properties"], "from_id")
@@ -92,6 +95,8 @@ defmodule SatsLedgerWeb.MCPControllerTest do
            } = call_tool(conn, "my_account", %{})
 
     assert id == ctx.alice.id
+    # This key's grant does not cover Lightning.
+    assert %{"structuredContent" => %{"lightning" => nil}} = call_tool(conn, "my_account", %{})
   end
 
   test "list_friends shows the caller and their friends, and only the caller's balance", ctx do
@@ -222,6 +227,170 @@ defmodule SatsLedgerWeb.MCPControllerTest do
     test "requires an idempotency key", ctx do
       assert %{"isError" => true, "structuredContent" => %{"error" => "missing_idempotency_key"}} =
                call_tool(ctx.conn, "send", %{to_id: ctx.bob.id, amount: 1})
+    end
+  end
+
+  describe "pay_l402" do
+    @url "http://seller.test/btc"
+    @invoice "lnbcrt1u1pseller"
+    @macaroon "AgEEbHNhdAJCAAA"
+    @hash "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    @preimage "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff"
+
+    # Alice's agent with a Lightning grant of 500 sats a day, a Lightning node
+    # that pays a 100-sat invoice for a fee of 2 sats, and a seller behind
+    # L402: an unpaid request gets a 402 challenge, a paid one gets the data.
+    setup %{alice: alice} do
+      lightning_account_fixture()
+      {token, key} = agent_key_fixture(alice, 1_000_000, 500)
+
+      FakeNode.start(
+        invoices: %{
+          @invoice => %{
+            payment_hash: @hash,
+            amount_msat: 100_000,
+            expires_at: DateTime.add(DateTime.utc_now(), 3600),
+            destination: "02seller"
+          }
+        },
+        pay: {:succeeded, %{preimage: @preimage, fee_msat: 1_500}}
+      )
+
+      seller(&Req.Test.json(&1, %{"price" => 100_000}))
+
+      %{ln_conn: with_key(build_conn(), token), ln_key: key}
+    end
+
+    defp seller(paid_response) do
+      Req.Test.stub(L402, fn conn ->
+        case Plug.Conn.get_req_header(conn, "authorization") do
+          ["L402 " <> _token] ->
+            paid_response.(conn)
+
+          [] ->
+            conn
+            |> Plug.Conn.put_resp_header(
+              "www-authenticate",
+              ~s(L402 macaroon="#{@macaroon}", invoice="#{@invoice}")
+            )
+            |> Plug.Conn.send_resp(402, "Payment Required")
+        end
+      end)
+    end
+
+    defp pay(conn, args) do
+      call_tool(conn, "pay_l402", Map.merge(%{url: @url, max_sats: 200}, args))
+    end
+
+    # Nothing was debited from alice and nothing was paid.
+    defp assert_untouched(alice) do
+      assert Ledger.balance(alice.id) == 1_000
+      assert Repo.aggregate(Payment, :count) == 0
+      assert FakeNode.calls() == []
+    end
+
+    test "is listed with url, max_sats and idempotency_key required", %{conn: conn} do
+      %{"result" => %{"tools" => tools}} = rpc(conn, "tools/list")
+      tool = Enum.find(tools, &(&1["name"] == "pay_l402"))
+
+      assert Enum.sort(tool["inputSchema"]["required"]) == ~w(idempotency_key max_sats url)
+      assert tool["inputSchema"]["properties"]["max_sats"]["minimum"] == 1
+      assert tool["annotations"]["idempotentHint"] == true
+    end
+
+    test "pays the seller from the key's account and returns its response", ctx do
+      result = pay(ctx.ln_conn, %{idempotency_key: "buy-1"})
+
+      assert %{
+               "isError" => false,
+               "structuredContent" => %{
+                 "status" => 200,
+                 "body" => %{"price" => 100_000},
+                 "paid_sat" => 100,
+                 "fee_sat" => 2,
+                 "payment" => "succeeded"
+               }
+             } = result
+
+      assert Ledger.balance(ctx.alice.id) == 1_000 - 102
+      assert FakeNode.calls() == [{@invoice, 10}]
+
+      # A retry with the same key re-fetches with the stored token, paying nothing more.
+      assert %{"isError" => false, "structuredContent" => %{"paid_sat" => 100}} =
+               pay(ctx.ln_conn, %{idempotency_key: "buy-1"})
+
+      assert FakeNode.calls() == [{@invoice, 10}]
+
+      assert %{
+               "structuredContent" => %{
+                 "lightning" => %{"limit" => 500, "spent_today" => 102, "left_today" => 398}
+               }
+             } = call_tool(ctx.ln_conn, "my_account", %{})
+    end
+
+    test "a seller that refuses after payment gives back the proof of payment", ctx do
+      seller(&Plug.Conn.send_resp(&1, 503, "down"))
+
+      assert %{
+               "isError" => true,
+               "structuredContent" => %{
+                 "error" => %{
+                   "reason" => "seller_rejected",
+                   "status" => 503,
+                   "macaroon" => @macaroon,
+                   "preimage" => @preimage
+                 }
+               }
+             } = pay(ctx.ln_conn, %{idempotency_key: "buy-1"})
+    end
+
+    test "a paid body that is not text comes back base64-encoded", ctx do
+      seller(&Plug.Conn.send_resp(&1, 200, <<0xFF, 0xD8, 0xFF>>))
+
+      assert %{"isError" => false, "structuredContent" => %{"body" => %{"base64" => "/9j/"}}} =
+               pay(ctx.ln_conn, %{idempotency_key: "buy-1"})
+    end
+
+    test "requires an idempotency key and a whole number of max_sats", ctx do
+      assert %{"isError" => true, "structuredContent" => %{"error" => "missing_idempotency_key"}} =
+               pay(ctx.ln_conn, %{})
+
+      assert %{"isError" => true, "structuredContent" => %{"error" => "invalid_max_sats"}} =
+               pay(ctx.ln_conn, %{max_sats: 0, idempotency_key: "k"})
+
+      assert %{"isError" => true, "structuredContent" => %{"error" => "invalid_url"}} =
+               pay(ctx.ln_conn, %{url: 7, idempotency_key: "k"})
+
+      assert_untouched(ctx.alice)
+    end
+
+    test "a key whose grant does not cover Lightning cannot pay", ctx do
+      assert %{"isError" => true, "structuredContent" => %{"error" => "lightning_not_allowed"}} =
+               pay(ctx.conn, %{idempotency_key: "buy-1"})
+
+      # Refused at the debit, so nothing left alice's account and the node paid
+      # nothing. (The refusal itself is kept as a "failed" payment row, so a
+      # retry gets the same answer.)
+      assert Ledger.balance(ctx.alice.id) == 1_000
+      assert FakeNode.calls() == []
+    end
+
+    test "a revoked key is refused before any debit", ctx do
+      :ok = Auth.revoke_agent_key(ctx.alice.id, ctx.ln_key.id)
+
+      conn =
+        post(ctx.ln_conn, ~p"/mcp", %{
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: %{
+            name: "pay_l402",
+            arguments: %{url: @url, max_sats: 200, idempotency_key: "k"}
+          }
+        })
+
+      assert json_response(conn, 401)
+      assert_untouched(ctx.alice)
     end
   end
 
