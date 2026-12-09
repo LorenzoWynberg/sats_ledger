@@ -1,4 +1,6 @@
-ExUnit.start()
+# The end-to-end test needs a live regtest Lightning network, so it runs only
+# when asked for: `mix test --only e2e` (see test/e2e/l402_e2e_test.exs).
+ExUnit.start(exclude: [:e2e])
 Ecto.Adapters.SQL.Sandbox.mode(SatsLedger.Repo, :manual)
 
 # Mark this worktree's test database with the worktree that owns it, re-asserted
