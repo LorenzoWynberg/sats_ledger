@@ -139,12 +139,39 @@ defmodule SatsLedger.Lightning.LND do
     end
   end
 
-  # LND's certificate is self-signed, so it is trusted explicitly.
+  # LND's certificate is self-signed and marked as a CA (CA:TRUE). Erlang's
+  # :ssl refuses such a certificate when the server presents it as its own
+  # (`selfsigned_peer`), even with that very certificate passed as the trusted
+  # one. So we pin it instead: the handshake goes on only if the server shows
+  # exactly the certificate in `:cacertfile`, the same trust `lncli` gives
+  # tls.cert. Any other certificate, or any other problem, still fails.
   defp tls_options do
     case config(:cacertfile) do
-      nil -> []
-      path -> [connect_options: [transport_opts: [cacertfile: path]]]
+      nil ->
+        []
+
+      path ->
+        der = pem_certificate!(path)
+        pinned = :public_key.pkix_decode_cert(der, :otp)
+
+        [
+          connect_options: [
+            transport_opts: [cacerts: [der], verify_fun: {&pin/3, pinned}]
+          ]
+        ]
     end
+  end
+
+  # An `:ssl` verify_fun, called for each certificate check of the handshake
+  # with the pinned certificate as its state.
+  defp pin(cert, {:bad_cert, :selfsigned_peer}, pinned) when cert == pinned, do: {:valid, pinned}
+  defp pin(_cert, {:bad_cert, reason}, _pinned), do: {:fail, reason}
+  defp pin(_cert, {:extension, _}, pinned), do: {:unknown, pinned}
+  defp pin(_cert, _valid_or_valid_peer, pinned), do: {:valid, pinned}
+
+  defp pem_certificate!(path) do
+    [{:Certificate, der, _not_encrypted} | _] = path |> File.read!() |> :public_key.pem_decode()
+    der
   end
 
   # Reads a newline-delimited stream of `{"result": Payment}` / `{"error": ...}`
