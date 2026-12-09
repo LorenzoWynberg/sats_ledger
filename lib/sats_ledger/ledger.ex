@@ -127,8 +127,14 @@ defmodule SatsLedger.Ledger do
 
   @doc """
   Transfers, newest first. `opts` takes `:account_id` (only transfers into or
-  out of that account), `:type` (`:deposit` or `:payment`) and `:limit` (no
-  limit when omitted).
+  out of that account), `:type` and `:limit` (no limit when omitted).
+
+  `:type` is one of:
+
+    * `:deposit`: out of the external account (sats coming in).
+    * `:lightning`: into or out of the lightning account (an agent paying an
+      invoice, or the refund of what it did not spend).
+    * `:payment`: everything else, i.e. sats moving between people.
   """
   @spec list_transfers(keyword()) :: [Transfer.t()]
   def list_transfers(opts \\ []) do
@@ -140,15 +146,36 @@ defmodule SatsLedger.Ledger do
         id -> where(query, [t], t.from_account_id == ^id or t.to_account_id == ^id)
       end
 
-    # A deposit is a transfer out of the external account; anything else is
-    # a payment between people.
+    # The type is read off the accounts at either end: a deposit leaves the
+    # external account, a Lightning transfer touches the lightning account,
+    # and a payment touches neither.
     external_ids = from a in Account, where: a.kind == "external", select: a.id
+    lightning_ids = from a in Account, where: a.kind == "lightning", select: a.id
 
     query =
       case Keyword.get(opts, :type) do
-        nil -> query
-        :deposit -> where(query, [t], t.from_account_id in subquery(external_ids))
-        :payment -> where(query, [t], t.from_account_id not in subquery(external_ids))
+        nil ->
+          query
+
+        :deposit ->
+          where(query, [t], t.from_account_id in subquery(external_ids))
+
+        :lightning ->
+          where(
+            query,
+            [t],
+            t.from_account_id in subquery(lightning_ids) or
+              t.to_account_id in subquery(lightning_ids)
+          )
+
+        :payment ->
+          where(
+            query,
+            [t],
+            t.from_account_id not in subquery(external_ids) and
+              t.from_account_id not in subquery(lightning_ids) and
+              t.to_account_id not in subquery(lightning_ids)
+          )
       end
 
     query =
