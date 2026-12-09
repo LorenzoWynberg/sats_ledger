@@ -23,6 +23,15 @@ end
 config :sats_ledger, SatsLedgerWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# Our LND node (regtest only). Read in every environment but test, whose
+# config/test.exs points the client at a stub instead.
+if config_env() != :test do
+  config :sats_ledger, SatsLedger.Lightning.LND,
+    url: System.get_env("LND_REST_URL"),
+    macaroon_hex: System.get_env("LND_MACAROON_HEX"),
+    cacertfile: System.get_env("LND_TLS_CERT")
+end
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||

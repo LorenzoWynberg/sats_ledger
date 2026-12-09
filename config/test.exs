@@ -64,3 +64,12 @@ config :sats_ledger, SatsLedger.PriceServer,
 # Password hashing is deliberately slow; tests hash many passwords, so they
 # use a single PBKDF2 round. Never set this outside tests.
 config :sats_ledger, :password_rounds, 1
+
+# Tests never need a Lightning network: code under test pays through the
+# in-test SatsLedger.FakeNode, and the LND client's own tests stub its HTTP.
+config :sats_ledger, :lightning_node, SatsLedger.FakeNode
+
+config :sats_ledger, SatsLedger.Lightning.LND,
+  url: "http://lnd.test",
+  macaroon_hex: "0201036c6e64",
+  req_options: [plug: {Req.Test, SatsLedger.Lightning.LND}]
